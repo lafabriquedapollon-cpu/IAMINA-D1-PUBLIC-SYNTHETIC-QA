@@ -1,0 +1,244 @@
+"""Non-mounted Playwright harness for the common-origin synthetic gate.
+
+Requires a separately prepared isolated test terminal with trusted TLS, real
+native Django login, the exact public frontend modules and a genuinely born
+fictive account. No browser session belonging to a person may be reused.
+"""
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+from core.d1_provision_authority import _qualification
+
+ORIGIN = "https://iamina-web.example.invalid"
+
+def run_isolated_common_possession(*, email, password, terminal):
+    # The server fixture must establish exact trusted TLS and QA database.
+    _qualification(ORIGIN)
+    if terminal.origin != ORIGIN or not terminal.isolated:
+        raise RuntimeError("common QA terminal unavailable")
+    entry=urlsplit(terminal.entry_url)
+    if (entry.scheme!="https" or entry.netloc!="iamina-web.example.invalid" or
+            entry.query or entry.fragment or entry.username or entry.password):
+        raise RuntimeError("wrong qualification terminal URL")
+    def guard(route):
+        u=urlsplit(route.request.url)
+        if u.scheme=="https" and u.netloc=="iamina-web.example.invalid":
+            route.continue_()
+        else:
+            route.abort()
+    with sync_playwright() as pw:
+        # Explicit sandbox and certificate verification; no bypass switches.
+        browser=pw.chromium.launch(headless=True,chromium_sandbox=True)
+        context=browser.new_context(ignore_https_errors=False)
+        context.route("**/*",guard)
+        page=context.new_page()
+        cdp=context.new_cdp_session(page)
+        authenticator=None
+        try:
+            cdp.send("WebAuthn.enable")
+            authenticator=cdp.send("WebAuthn.addVirtualAuthenticator",{
+                "options":{"protocol":"ctap2","ctap2Version":"ctap2_1",
+                           "transport":"internal","hasResidentKey":True,
+                           "hasUserVerification":True,"isUserVerified":True,
+                           "automaticPresenceSimulation":True,"hasPrf":True}
+            })["authenticatorId"]
+            page.goto(terminal.entry_url,wait_until="load")
+            if page.evaluate("location.origin") != ORIGIN:
+                raise RuntimeError("wrong qualification origin")
+            result=page.evaluate("""async credentials=>{
+              const gate=await import('/d1_common_origin_browser_gate.mjs');
+              return await gate.qualifyBrowserPossession(credentials);
+            }""",{"email":email,"password":password})
+            expected={"nativeProof":True,"virtualBrowserPrf":True,
+                      "durableCounterAdvanced":True,"possessionRevoked":True,
+                      "admissionAuthorized":False}
+            if result != expected:
+                raise RuntimeError("qualification refused")
+            return "D1_COMMON_VIRTUAL_POSSESSION_ONLY_PASS"
+        finally:
+            if authenticator is not None:
+                cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":authenticator})
+            cdp.send("WebAuthn.disable")
+            context.close()
+            browser.close()
+
+# Concrete trusted host bindings for the common QA entry. Exposed only to the
+# exact disposable page, never mounted as HTTP endpoint or product authority.
+import base64
+import hashlib
+import secrets
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from core.native_auth import verify_native_token
+from core.d1_prf_authority_candidate import VerifiedContext, Refused, require
+from core.tests.qualification.d1_common_origin_subject import verified_native_subject
+from core.tests.qualification.d1_common_origin_fixture_authority import Fixture
+
+def _qa_b64(raw):
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+def _qa_raw(value, limit):
+    require(type(value) is str and 0<len(value)<=4*limit//3+4)
+    raw=base64.urlsafe_b64decode(value+"="*((-len(value))%4))
+    require(0<len(raw)<=limit and _qa_b64(raw)==value)
+    return raw
+
+def _qa_public(key):
+    return key.public_bytes(serialization.Encoding.DER,
+                            serialization.PublicFormat.SubjectPublicKeyInfo)
+
+class CommonQaHostBindings:
+    def __init__(self, *, page, fixture_authority, native_public_key, transport):
+        _qualification(ORIGIN)
+        require(page.url.startswith(ORIGIN+"/") and transport.origin==ORIGIN)
+        self.page,self.authority,self.native_key,self.transport=(
+            page,fixture_authority,native_public_key,transport)
+        self.current=None
+        self.operation=None
+        self.pre_signed=False
+        page.expose_binding("iaminaQaAttachNative",self.attach)
+        page.expose_binding("iaminaQaSignPreAdmission",self.sign_pre_admission)
+
+    def _guard(self, source):
+        _qualification(ORIGIN)
+        require(source["page"]==self.page and source["frame"]==self.page.main_frame and
+                urlsplit(self.page.url).scheme=="https" and
+                urlsplit(self.page.url).netloc=="iamina-web.example.invalid")
+
+    def attach(self, source, data):
+        self._guard(source)
+        require(self.current is None and type(data) is dict and
+          set(data)=={"token","owner","epoch","generation","receipt","receiptSignature","sessionPublic"})
+        token=data["token"]
+        require(type(token) is str and token.startswith("iamina.") and len(token)<=4096)
+        user=verify_native_token(token)
+        require(user.pk==data["owner"] and user.pk in (900001,900002))
+        subject=verified_native_subject(user,token)
+        ctx=VerifiedContext(user.pk,subject.binding,data["epoch"],data["generation"],
+                            secrets.token_hex(32))
+        ctx.fields(ORIGIN)
+        sig=_qa_raw(data["receiptSignature"],64)
+        require(len(sig)==64 and type(data["receipt"]) is str and len(data["receipt"])<=4096)
+        fixture=Fixture(user,token,ctx,data["receipt"],sig,self.native_key)
+        self.authority.attach_verified_native(fixture)
+        spki=_qa_raw(data["sessionPublic"],256)
+        key=serialization.load_der_public_key(spki)
+        require(isinstance(key,ec.EllipticCurvePublicKey) and
+                isinstance(key.curve,ec.SECP256R1) and _qa_public(key)==spki)
+        session=self.transport.add_verified_fixture(ctx,key)
+        self.current=ctx
+        self.session=session
+        return {"sessionId":session,"nonce":ctx.nonce,
+                "vaultPublicKey":_qa_b64(_qa_public(self.authority.public_key()))}
+
+    def sign_pre_admission(self, source, data):
+        self._guard(source)
+        require(self.current is not None and not self.pre_signed and
+                type(data) is dict and set(data)=={"operationId"})
+        operation=data["operationId"]
+        # The host runs actual PRF inspection and independent read-only store
+        # observation; a page boolean or a native receipt alone cannot sign.
+        evidence,signature=self.authority.qualify_pre_admission(
+            ctx=self.current,operation=operation,page=self.page)
+        self.operation=operation
+        self.pre_signed=True
+        return {"receipt":_qa_b64(evidence),"signature":_qa_b64(signature),
+            "publicKey":_qa_b64(_qa_public(self.authority.terminal_public_key()))}
+
+    def inspect_after_runtime(self):
+        require(self.pre_signed and self.current is not None and self.operation is not None)
+        reopened,marker=self.authority.inspect_terminal(ctx=self.current,
+            operation=self.operation,page=self.page)
+        # Exact integrated runtime owner is terminal; another owner cannot
+        # inspect that operation, and fresh issuance cannot be repeated.
+        foreign=VerifiedContext(900002 if self.current.owner==900001 else 900001,
+            self.current.binding,self.current.epoch,self.current.generation,self.current.nonce)
+        try:
+            self.authority.status(foreign,self.operation)
+        except Refused:
+            pass
+        else:
+            raise RuntimeError("D1 cross-owner status was not refused")
+        try:
+            self.authority.reserve(self.current)
+        except Refused:
+            pass
+        else:
+            raise RuntimeError("D1 terminal reissuance was not refused")
+        self.transport.revoke(self.session)
+        self.page=reopened
+        return marker,reopened
+
+    def terminal_key_pin(self):
+        return hashlib.sha256(_qa_public(self.authority.terminal_public_key())).hexdigest()
+
+def run_integrated_common_qa(*, entry_url, authority, native_public_key,
+                             transport, fixtures):
+    """One Chromium context, distinct CDP targets; no credential export.
+    Physical A/B/A already qualified elsewhere. This run verifies two
+    independent fresh owners and durable HTTP/browser terminal evidence.
+    """
+    _qualification(ORIGIN)
+    require(entry_url==ORIGIN+"/" and type(fixtures) is tuple and len(fixtures)==2)
+    def guard(route):
+        u=urlsplit(route.request.url)
+        if u.scheme=="https" and u.netloc=="iamina-web.example.invalid":
+            route.continue_()
+        else:
+            route.abort()
+    observations=[]
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True,chromium_sandbox=True)
+        context=browser.new_context(ignore_https_errors=False,service_workers="block")
+        context.route("**/*",guard)
+        try:
+            for user,password in fixtures:
+                page=context.new_page()
+                cdp=context.new_cdp_session(page)
+                authenticator=None
+                try:
+                    cdp.send("WebAuthn.enable")
+                    authenticator=cdp.send("WebAuthn.addVirtualAuthenticator",{
+                      "options":{"protocol":"ctap2","ctap2Version":"ctap2_1",
+                        "transport":"internal","hasResidentKey":True,
+                        "hasUserVerification":True,"isUserVerified":True,
+                        "automaticPresenceSimulation":True,"hasPrf":True}
+                    })["authenticatorId"]
+                    page.goto(entry_url,wait_until="load")
+                    require(page.evaluate("location.origin")==ORIGIN)
+                    page.wait_for_function("typeof window.iaminaD1CommonQaRun==='function'",timeout=30000)
+                    bindings=CommonQaHostBindings(page=page,fixture_authority=authority,
+                        native_public_key=native_public_key,transport=transport)
+                    page.evaluate("""async ()=>{
+                        const gate=await import('/d1_common_origin_browser_gate.mjs');
+                        if(Object.hasOwn(globalThis,'iaminaD1CommonQaProvision'))
+                          throw Error('QA bootstrap already installed');
+                        Object.defineProperty(globalThis,'iaminaD1CommonQaProvision',{
+                          value:gate.installCommonQaProvision,writable:false,configurable:false});
+                    }""")
+                    result=page.evaluate("""async input=>JSON.parse(await
+                        window.iaminaD1CommonQaRun(input.email,input.password,input.owner,true))""",
+                        {"email":user.email,"password":password,"owner":user.pk})
+                    require(type(result) is dict and set(result)=={
+                       "owner","epoch","generation","exactRead","durableRetired","admissionAuthorized"} and
+                       result["owner"]==user.pk and result["exactRead"] is True and
+                       result["durableRetired"] is True and result["admissionAuthorized"] is False and
+                       bindings.current.epoch==result["epoch"] and
+                       bindings.current.generation==result["generation"])
+                    # The virtual authenticator is never copied or exported.
+                    # Remove it before the host closes the target; the reopen
+                    # below is ciphertext/fence observation, not a PRF read.
+                    cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":authenticator})
+                    authenticator=None
+                    cdp.send("WebAuthn.disable")
+                    marker,reopened=bindings.inspect_after_runtime()
+                    require(marker=="D1_QA_DURABLE_ENCRYPTED_OBSERVATION_ONLY")
+                    observations.append(user.pk)
+                    reopened.close()
+                finally:
+                    if authenticator is not None:
+                        cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":authenticator})
+                    if not page.is_closed(): page.close()
+            require(set(observations)=={900001,900002})
+            return "D1_COMMON_QA_TWO_OWNERS_NATIVE_PRF_PRE_POST_PASS"
+        finally:
+            context.close();browser.close()
