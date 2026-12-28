@@ -41,4 +41,23 @@ shutil.copyfile(qa/"bootstrap.js",bootstrap)
 assert blob(shell/"pubspec.lock")=="f33ca73d959cd2ccfe2e3d814241c3fa227b30c2"
 assert blob(shell.parent/"pubspec.lock")=="c5342a8942c87e5bb6c82392510988b7d5927fe6"
 assert sha(shell.parent/"web/sqlite3mc.wasm")=="5a1cfe40252d05bbd174e66351d3c282f69784c6fd0c2d099bf7135c6e91b4ec"
+# Copy the exact public product Roboto font into the temporary QA shell.
+# No network exception is introduced; the font is a local Flutter asset.
+font=product/"frontend/assets/fonts/Roboto.ttf"
+assert font.is_file() and not font.is_symlink()
+assert blob(font)=="5522a368d9072fd88c299916e61fcff369949061"
+pubspec=shell/"pubspec.yaml"
+assert blob(pubspec)=="5a2d950c2130ef86fa14116a15bb7832d83979d0"
+target=shell/"assets/fonts/Roboto.ttf"
+assert not target.exists()
+target.parent.mkdir(parents=True,exist_ok=True)
+shutil.copyfile(font,target)
+assert blob(target)==blob(font)
+src=pubspec.read_text()
+before="flutter:\n  uses-material-design: false\n"
+after=before+"  fonts:\n    - family: Roboto\n      fonts:\n        - asset: assets/fonts/Roboto.ttf\n"
+assert src.count(before)==1
+pubspec.write_text(src.replace(before,after))
+assert blob(shell/"pubspec.lock")=="f33ca73d959cd2ccfe2e3d814241c3fa227b30c2"
+print("D1_LOCAL_FONT_SOURCE_PASS",blob(font),flush=True)
 print("SOURCE_CHECKS_PASS_D1_ONLY")
