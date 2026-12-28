@@ -130,15 +130,26 @@ def test_real_common_origin_two_owners(settings):
     settings.ROOT_URLCONF=routes.__name__
     clear_url_caches()
     print("D1_PHASE_TLS_SERVER_BEGIN",flush=True)
+    print("D1_PHASE_TLS_CERT_LOAD_BEGIN",flush=True)
     cert,key=_runner_path("D1_QA_TLS_CERT"),_runner_path("D1_QA_TLS_KEY")
     ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.minimum_version=ssl.TLSVersion.TLSv1_2
     ssl_context.load_cert_chain(cert,key)
-    server=make_server("127.0.0.1",443,get_wsgi_application(),
+    print("D1_PHASE_TLS_CERT_LOAD_PASS",flush=True)
+    print("D1_PHASE_TLS_WSGI_APP_BEGIN",flush=True)
+    application=get_wsgi_application()
+    print("D1_PHASE_TLS_WSGI_APP_PASS",flush=True)
+    print("D1_PHASE_TLS_BIND_BEGIN",flush=True)
+    server=make_server("127.0.0.1",443,application,
         server_class=_LocalTLS,handler_class=_SecureRequest)
+    print("D1_PHASE_TLS_BIND_PASS",flush=True)
+    print("D1_PHASE_TLS_WRAP_BEGIN",flush=True)
     server.socket=ssl_context.wrap_socket(server.socket,server_side=True)
+    print("D1_PHASE_TLS_WRAP_PASS",flush=True)
+    print("D1_PHASE_TLS_THREAD_START_BEGIN",flush=True)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
+    print("D1_PHASE_TLS_THREAD_START_PASS",flush=True)
     print("D1_PHASE_TLS_SERVER_PASS",flush=True)
     try:
         result=run_integrated_common_qa(entry_url=ORIGIN+"/",authority=authority,

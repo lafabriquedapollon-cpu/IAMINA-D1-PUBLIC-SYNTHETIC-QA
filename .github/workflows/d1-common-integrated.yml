@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo 'fe08e5f92902b7e8439ea58b6d17e7e5b75016dcc71443cdebb0e517cc189ca7  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo '07b66031f5ddc29208d0c4898fc317b7c7a233160f32fbbc90d4bb69514ec6b1  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -97,6 +97,26 @@ jobs:
           while read -r hash relative; do
             case "$relative" in *.mjs) node --check "source/${relative#overlay/}";; esac
           done < qa/qa_common/manifest.sha256
+      - name: Check exact unprivileged TLS listener availability
+        run: |
+          python - <<'PY'
+          import errno,socket,sys
+          code="D1_TLS_PREFLIGHT_OTHER"
+          try:
+              listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+              try:
+                  listener.bind(("127.0.0.1",443))
+              finally:
+                  listener.close()
+              print("D1_TLS_PREFLIGHT_BIND_PASS")
+          except OSError as exc:
+              code={errno.EACCES:"D1_TLS_PREFLIGHT_EACCES",
+                    errno.EPERM:"D1_TLS_PREFLIGHT_EPERM",
+                    errno.EADDRINUSE:"D1_TLS_PREFLIGHT_EADDRINUSE",
+                    errno.EADDRNOTAVAIL:"D1_TLS_PREFLIGHT_EADDRNOTAVAIL"}.get(exc.errno,code)
+              print(code)
+              sys.exit(1)
+          PY
       - name: Exact Flutter SDK
         run: |
           set -euo pipefail
@@ -157,7 +177,8 @@ jobs:
           python -m pytest -q -s --tb=no --disable-warnings core/tests/qualification/test_d1_common_integrated.py::test_real_common_origin_two_owners > "$tls/test.log" 2>&1 || result=$?
           python - "$tls/test.log" "$result" <<'PY'
           import pathlib,sys
-          stages={"PG_BOOTSTRAP","COMPILE","TLS_SERVER","BROWSER_BOOT",
+          stages={"PG_BOOTSTRAP","COMPILE","TLS_SERVER","TLS_CERT_LOAD","TLS_WSGI_APP",
+                  "TLS_BIND","TLS_WRAP","TLS_THREAD_START","BROWSER_BOOT",
                   "NATIVE_LOGIN","NATIVE_ENROLL","NATIVE_RECEIPT","PRF_PROVISION",
                   "PRF_INSPECT","PRECOMMIT","PORT","RUNTIME","POST_TERMINAL"}
           allowed={f"D1_PHASE_{stage}_{state}" for stage in stages for state in ("BEGIN","PASS")}
