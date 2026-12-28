@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo 'b58d04bee5e53e98dac8a818dfa175298ab8cb3a2cb850d9efb8b025697af7cf  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo 'af7fabb34ebcc427beb24761810d4cea23e7088d6325f89415d4e94881a32887  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -164,12 +164,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(id -u)" -ne 0
-          python -m pip install playwright==1.55.0
-          python -m playwright install --with-deps chromium
+          python -m pip install playwright==1.65.3
+          test -x /opt/google/chrome/chrome
+          test "$(/opt/google/chrome/chrome --version)" = "Google Chrome 158.0.8127.88"
+          ldconfig -p | grep -F libatomic.so.1 > /dev/null
+          echo D1_BROWSER_PREFLIGHT_CHROME_PACKAGE_PIN_PASS
           timeout 60s python - <<'PY'
           import importlib.metadata
           from playwright.sync_api import sync_playwright
-          assert importlib.metadata.version("playwright")=="1.55.0"
+          assert importlib.metadata.version("playwright")=="1.65.3"
           phase="PLAYWRIGHT_START"
           browser=context=cdp=authenticator=None
           def begin(name):
@@ -183,9 +186,12 @@ jobs:
               with sync_playwright() as pw:
                   passed()
                   begin("CHROMIUM_SANDBOX_LAUNCH")
-                  browser=pw.chromium.launch(headless=True,chromium_sandbox=True,timeout=15000)
+                  browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True,timeout=15000)
                   passed()
                   try:
+                      begin("CHROME_VERSION")
+                      assert browser.version=="158.0.8127.88"
+                      passed()
                       begin("CHROMIUM_CONTEXT")
                       context=browser.new_context(ignore_https_errors=False,service_workers="block")
                       context.route("**/*",lambda route: route.abort())
@@ -246,7 +252,7 @@ jobs:
           set -euo pipefail
           python -m pip install -r requirements.txt
           python -m pip check
-          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.55.0"'
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
           sudo apt-get install -y libnss3-tools
       - name: Flutter exact dependency lock
         working-directory: source/frontend

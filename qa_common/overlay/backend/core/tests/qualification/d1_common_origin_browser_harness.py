@@ -27,7 +27,10 @@ def run_isolated_common_possession(*, email, password, terminal):
             route.abort()
     with sync_playwright() as pw:
         # Explicit sandbox and certificate verification; no bypass switches.
-        browser=pw.chromium.launch(headless=True,chromium_sandbox=True)
+        browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
+        if browser.version!="158.0.8127.88":
+            browser.close()
+            raise RuntimeError("qualification Chrome version mismatch")
         context=browser.new_context(ignore_https_errors=False)
         context.route("**/*",guard)
         page=context.new_page()
@@ -195,7 +198,10 @@ def run_integrated_common_qa(*, entry_url, authority, native_public_key,
     with sync_playwright() as pw:
         print("D1_PHASE_PLAYWRIGHT_START_PASS",flush=True)
         print("D1_PHASE_CHROMIUM_SANDBOX_LAUNCH_BEGIN",flush=True)
-        browser=pw.chromium.launch(headless=True,chromium_sandbox=True)
+        browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
+        if browser.version!="158.0.8127.88":
+            browser.close()
+            raise RuntimeError("qualification Chrome version mismatch")
         print("D1_PHASE_CHROMIUM_SANDBOX_LAUNCH_PASS",flush=True)
         print("D1_PHASE_CHROMIUM_CONTEXT_BEGIN",flush=True)
         context=browser.new_context(ignore_https_errors=False,service_workers="block")
