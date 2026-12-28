@@ -191,23 +191,37 @@ def run_integrated_common_qa(*, entry_url, authority, native_public_key,
         else:
             route.abort()
     observations=[]
+    print("D1_PHASE_PLAYWRIGHT_START_BEGIN",flush=True)
     with sync_playwright() as pw:
+        print("D1_PHASE_PLAYWRIGHT_START_PASS",flush=True)
+        print("D1_PHASE_CHROMIUM_SANDBOX_LAUNCH_BEGIN",flush=True)
         browser=pw.chromium.launch(headless=True,chromium_sandbox=True)
+        print("D1_PHASE_CHROMIUM_SANDBOX_LAUNCH_PASS",flush=True)
+        print("D1_PHASE_CHROMIUM_CONTEXT_BEGIN",flush=True)
         context=browser.new_context(ignore_https_errors=False,service_workers="block")
+        print("D1_PHASE_CHROMIUM_CONTEXT_PASS",flush=True)
         context.route("**/*",guard)
         try:
             for user,password in fixtures:
+                print("D1_PHASE_CHROMIUM_PAGE_BEGIN",flush=True)
                 page=context.new_page()
+                print("D1_PHASE_CHROMIUM_PAGE_PASS",flush=True)
+                print("D1_PHASE_CDP_SESSION_BEGIN",flush=True)
                 cdp=context.new_cdp_session(page)
+                print("D1_PHASE_CDP_SESSION_PASS",flush=True)
                 authenticator=None
                 try:
+                    print("D1_PHASE_CDP_WEBAUTHN_ENABLE_BEGIN",flush=True)
                     cdp.send("WebAuthn.enable")
+                    print("D1_PHASE_CDP_WEBAUTHN_ENABLE_PASS",flush=True)
+                    print("D1_PHASE_CDP_PRF_AUTHENTICATOR_BEGIN",flush=True)
                     authenticator=cdp.send("WebAuthn.addVirtualAuthenticator",{
                       "options":{"protocol":"ctap2","ctap2Version":"ctap2_1",
                         "transport":"internal","hasResidentKey":True,
                         "hasUserVerification":True,"isUserVerified":True,
                         "automaticPresenceSimulation":True,"hasPrf":True}
                     })["authenticatorId"]
+                    print("D1_PHASE_CDP_PRF_AUTHENTICATOR_PASS",flush=True)
                     print("D1_PHASE_BROWSER_BOOT_BEGIN",flush=True)
                     allowed={"D1_PHASE_NATIVE_LOGIN_BEGIN","D1_PHASE_NATIVE_LOGIN_PASS",
                       "D1_PHASE_NATIVE_ENROLL_BEGIN","D1_PHASE_NATIVE_ENROLL_PASS",

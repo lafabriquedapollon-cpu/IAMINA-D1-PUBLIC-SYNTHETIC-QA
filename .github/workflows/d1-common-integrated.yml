@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo '51affc5d2f30adbf8c1a4949e16edc350108867b3e0d41157a52d03f769a8c63  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo 'b58d04bee5e53e98dac8a818dfa175298ab8cb3a2cb850d9efb8b025697af7cf  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -159,6 +159,77 @@ jobs:
           test "$(systemctl show -p NoNewPrivileges --value iamina-d1-qa-tls.service)" = yes
           test "$(systemctl show -p RestrictNetworkInterfaces --value iamina-d1-qa-tls.service)" = lo
           echo D1_TLS_LOOPBACK_RELAY_READY
+      - name: Early exact sandbox and virtual authenticator preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          timeout 60s python - <<'PY'
+          import importlib.metadata
+          from playwright.sync_api import sync_playwright
+          assert importlib.metadata.version("playwright")=="1.55.0"
+          phase="PLAYWRIGHT_START"
+          browser=context=cdp=authenticator=None
+          def begin(name):
+              global phase
+              phase=name
+              print("D1_BROWSER_PREFLIGHT_"+name+"_BEGIN",flush=True)
+          def passed():
+              print("D1_BROWSER_PREFLIGHT_"+phase+"_PASS",flush=True)
+          try:
+              begin("PLAYWRIGHT_START")
+              with sync_playwright() as pw:
+                  passed()
+                  begin("CHROMIUM_SANDBOX_LAUNCH")
+                  browser=pw.chromium.launch(headless=True,chromium_sandbox=True,timeout=15000)
+                  passed()
+                  try:
+                      begin("CHROMIUM_CONTEXT")
+                      context=browser.new_context(ignore_https_errors=False,service_workers="block")
+                      context.route("**/*",lambda route: route.abort())
+                      passed()
+                      begin("CHROMIUM_PAGE")
+                      page=context.new_page()
+                      passed()
+                      begin("CDP_SESSION")
+                      cdp=context.new_cdp_session(page)
+                      passed()
+                      begin("CDP_WEBAUTHN_ENABLE")
+                      cdp.send("WebAuthn.enable")
+                      passed()
+                      begin("CDP_PRF_AUTHENTICATOR")
+                      authenticator=cdp.send("WebAuthn.addVirtualAuthenticator",{
+                          "options":{"protocol":"ctap2","ctap2Version":"ctap2_1",
+                          "transport":"internal","hasResidentKey":True,
+                          "hasUserVerification":True,"isUserVerified":True,
+                          "automaticPresenceSimulation":True,"hasPrf":True}
+                      })["authenticatorId"]
+                      assert isinstance(authenticator,str) and bool(authenticator)
+                      passed()
+                  finally:
+                      if authenticator is not None:
+                          cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":authenticator})
+                      if cdp is not None:
+                          cdp.send("WebAuthn.disable")
+                      if context is not None:
+                          context.close()
+                      browser.close()
+          except Exception as exc:
+              message=str(exc).lower()
+              if phase=="CHROMIUM_SANDBOX_LAUNCH" and ("no usable sandbox" in message or "sandbox" in message and ("failed" in message or "denied" in message)):
+                  category="SANDBOX_REFUSED"
+              elif phase.startswith("CDP") and ("invalid parameters" in message or "unknown parameter" in message):
+                  category="CDP_PARAMETERS_REFUSED"
+              elif "timeout" in type(exc).__name__.lower():
+                  category="TIMEOUT"
+              else:
+                  category="OTHER"
+              print("D1_BROWSER_PREFLIGHT_FAILED_"+phase+"_"+category,flush=True)
+              raise SystemExit(1)
+          print("D1_BROWSER_PREFLIGHT_PASS",flush=True)
+          PY
       - name: Exact Flutter SDK
         run: |
           set -euo pipefail
@@ -174,9 +245,8 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install -r requirements.txt
-          python -m pip install playwright==1.55.0
           python -m pip check
-          python -m playwright install --with-deps chromium
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.55.0"'
           sudo apt-get install -y libnss3-tools
       - name: Flutter exact dependency lock
         working-directory: source/frontend
@@ -221,6 +291,8 @@ jobs:
           import pathlib,sys
           stages={"PG_BOOTSTRAP","COMPILE","TLS_SERVER","TLS_CERT_LOAD","TLS_WSGI_APP",
                   "TLS_BIND","TLS_WRAP","TLS_THREAD_START","BROWSER_BOOT",
+                  "PLAYWRIGHT_START","CHROMIUM_SANDBOX_LAUNCH","CHROMIUM_CONTEXT",
+                  "CHROMIUM_PAGE","CDP_SESSION","CDP_WEBAUTHN_ENABLE","CDP_PRF_AUTHENTICATOR",
                   "NATIVE_LOGIN","NATIVE_ENROLL","NATIVE_RECEIPT","PRF_PROVISION",
                   "PRF_INSPECT","PRECOMMIT","PORT","RUNTIME","POST_TERMINAL"}
           allowed={f"D1_PHASE_{stage}_{state}" for stage in stages for state in ("BEGIN","PASS")}
