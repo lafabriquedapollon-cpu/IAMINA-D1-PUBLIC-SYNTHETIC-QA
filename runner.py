@@ -15,7 +15,7 @@ CHECKS={
 STAGES={"BOOT","SEED_A","SEED_B","WRONG_KEY","AUTH_LIFECYCLE","DONE"}
 REQUIRED={"index.html","flutter_bootstrap.js","main.dart.js","d1_encrypted_vault_worker.dart.js","sqlite3mc.wasm"}
 JS_MARKERS=["loader-start","entrypoint","engine-start","engine-ready","runapp-start","runapp-resolved"]
-DART_MARKERS={"wrapper-entry":"WRAPPER_ENTRY","dart-entry":"DART_ENTRY","qa-guard":"QA_GUARD_OK","js-witness":"JS_WITNESS_OK"}
+DART_MARKERS={"wrapper-entry":"WRAPPER_ENTRY","product-frame":"PRODUCT_FRAME","dart-entry":"DART_ENTRY","qa-guard":"QA_GUARD_OK","js-witness":"JS_WITNESS_OK"}
 CODES={"Error","TypeError","ReferenceError","SyntaxError","SecurityError","NetworkError","AbortError","CompileError","LinkError","RuntimeError","OTHER"}
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self,*_): pass
