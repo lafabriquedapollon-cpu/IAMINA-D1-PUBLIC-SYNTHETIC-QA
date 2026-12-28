@@ -1,0 +1,26 @@
+name: D1 dual-owner synthetic fence QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: d1-dual-fence-synthetic
+  cancel-in-progress: false
+jobs:
+  webkit:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install pinned official WebKit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/d1-dual-venv"
+          "$RUNNER_TEMP/d1-dual-venv/bin/python" -m pip install playwright==1.55.0
+          "$RUNNER_TEMP/d1-dual-venv/bin/python" -m playwright install webkit
+      - name: Real WebKit IndexedDB strict and WebCrypto synthetic fixture
+        run: |
+          "$RUNNER_TEMP/d1-dual-venv/bin/python" qa_dual_fence/qualify.py
