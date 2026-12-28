@@ -1,0 +1,68 @@
+diff --git a/frontend/lib/data/drift/database.dart b/frontend/lib/data/drift/database.dart
+--- a/frontend/lib/data/drift/database.dart
++++ b/frontend/lib/data/drift/database.dart
+@@ -1,6 +1,7 @@
+ import 'dart:math' as math;
+ import 'package:drift/drift.dart';
+ import 'package:drift_flutter/drift_flutter.dart';
++import 'package:flutter/foundation.dart' show kIsWeb;
+ import 'package:uuid/uuid.dart';
+ 
+ import '../../services/d1_cutover_policy.dart';
+@@ -139,18 +140,45 @@
+   // This constructor intentionally does NOT migrate or read the legacy DB.
+   // Integrating the runtime vault switch requires an independent full-flow
+   // A→logout→B certification before any real patient use.
+-  AppDatabase.forPatientVault(PatientVaultScope scope)
+-    : patientVaultScope = scope, isSyntheticTestVault = false,
+-      super(
+-        driftDatabase(
+-          name: requireD1LegacyDatabaseAllowed(scope.databaseName),
+-          web: DriftWebOptions(
+-            sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+-            driftWorker: Uri.parse('drift_worker.js'),
+-          ),
+-        ),
+-      );
++  AppDatabase.forPatientVault(
++    PatientVaultScope scope, {
++    QueryExecutor? qaEncryptedExecutor,
++  }) : patientVaultScope = scope, isSyntheticTestVault = false,
++       super(_scopedVaultExecutor(scope, qaEncryptedExecutor));
+ 
++  // QA overlay only: no synthetic executor is admitted outside the explicit
++  // Web loopback fixture mode. The ordinary cutover guard and factory remain
++  // unchanged when QA mode is absent. There is no legacy fallback in QA mode.
++  static QueryExecutor _scopedVaultExecutor(
++    PatientVaultScope scope,
++    QueryExecutor? qaEncryptedExecutor,
++  ) {
++    const qaMode = bool.fromEnvironment('IAMINA_D1_FACTORY_QA');
++    if (qaMode) {
++      final uri = Uri.base;
++      final owner = scope.nativeDjangoUserId;
++      final fixtureScope = owner == 734 || owner == 812;
++      if (!kIsWeb ||
++          (uri.scheme != 'http' && uri.scheme != 'https') ||
++          (uri.host != 'localhost' && uri.host != '127.0.0.1') ||
++          !fixtureScope ||
++          qaEncryptedExecutor == null) {
++        throw StateError('Synthetic encrypted factory unavailable');
++      }
++      return qaEncryptedExecutor;
++    }
++    if (qaEncryptedExecutor != null) {
++      throw StateError('QA executor is not allowed outside QA mode');
++    }
++    return driftDatabase(
++      name: requireD1LegacyDatabaseAllowed(scope.databaseName),
++      web: DriftWebOptions(
++        sqlite3Wasm: Uri.parse('sqlite3.wasm'),
++        driftWorker: Uri.parse('drift_worker.js'),
++      ),
++    );
++  }
++
+   /// Local row key resolved only within the already-selected physical vault.
+   /// Device-only sessions use row 1 inside their own UUID vault; native Django
+   /// accounts must use the authenticated server ID, never a Firebase hash.

@@ -1,0 +1,204 @@
+diff --git a/evidence/d1-auth-lifecycle/flutter_app/lib/d1_worker_harness/drift_encryption_worker_web.dart b/evidence/d1-auth-lifecycle/flutter_app/lib/d1_worker_harness/drift_encryption_worker_web.dart
+--- a/evidence/d1-auth-lifecycle/flutter_app/lib/d1_worker_harness/drift_encryption_worker_web.dart
++++ b/evidence/d1-auth-lifecycle/flutter_app/lib/d1_worker_harness/drift_encryption_worker_web.dart
+@@ -44,12 +44,67 @@
+ const _sentinelB = 'D1_SYNTHETIC_PATIENT_B_71c4';
+ 
+ Future<void> main() async {
++  const qaMode = bool.fromEnvironment('IAMINA_D1_FACTORY_QA');
++  final origin = Uri.base;
++  if (!qaMode ||
++      (origin.scheme != 'http' && origin.scheme != 'https') ||
++      (origin.host != 'localhost' && origin.host != '127.0.0.1')) {
++    _publish({'status': 'FAIL', 'error': 'Synthetic factory QA only'});
++    return;
++  }
+   _probeVaultDeks = <String, String>{}.jsify() as JSObject;
++  web.document.documentElement?.setAttribute('data-d1-qa-stage', 'BOOT');
+   final checks = <String, Object?>{};
+   try {
+     final phase = Uri.base.queryParameters['phase'] ?? 'all';
+     final recoveryA = _recoveryFixtureA.toDart;
+     final recoveryB = _recoveryFixtureB.toDart;
++    if (phase == 'factoryOnly') {
++      // This phase reuses the verified worker and existing controller, with
++      // a fresh v12 setup instead of replaying historic seed/verify phases.
++      web.document.documentElement?.setAttribute('data-d1-qa-stage', 'SEED_A');
++      await _createAndWrite(_scopeA, _newPassA, recoveryA, _sentinelA,
++          prepareLegacyFixture: false);
++      web.document.documentElement?.setAttribute('data-d1-qa-stage', 'SEED_B');
++      await _createAndWrite(_scopeB, _passB, recoveryB, _sentinelB,
++          prepareLegacyFixture: false);
++      checks['factory_fresh_v12_a_b'] = 'PASS';
++      web.document.documentElement?.setAttribute('data-d1-qa-stage', 'WRONG_KEY');
++      final wrappersA = _readEnvelopeStore(_vaultA);
++      final wrappersB = _readEnvelopeStore(_vaultB);
++      final keyA = await _unlock(wrappersA['password'] as Map,
++          _vaultA, 'password', _newPassA);
++      final keyB = await _unlock(wrappersB['password'] as Map,
++          _vaultB, 'password', _passB);
++      try {
++        var rejected = false;
++        try {
++          await _readFactoryRow(_scopeA, keyB);
++        } on Object {
++          rejected = true;
++        }
++        _expect(rejected, 'wrong synthetic factory key unexpectedly opened A');
++        checks['factory_wrong_key_refused'] = 'PASS';
++        _expect(await _readFactoryRow(_scopeA, keyA) == _sentinelA,
++            'factory data unavailable after wrong-key rejection');
++        checks['factory_correct_key_after_refusal'] = 'PASS';
++      } finally {
++        keyA.fillRange(0, keyA.length, 0);
++        keyB.fillRange(0, keyB.length, 0);
++      }
++      web.document.documentElement?.setAttribute('data-d1-qa-stage', 'AUTH_LIFECYCLE');
++      final apiRequests = await _runAuthLifecycle(checks);
++      // The caller receives only counts and PASS check names; no credentials,
++      // key bytes or underlying storage are returned in this phase.
++      _publish({
++        'status': 'PASS',
++        'phase': phase,
++        'checks': checks,
++        'mock_call_count': apiRequests.length,
++      });
++      web.document.documentElement?.setAttribute('data-d1-qa-stage', 'DONE');
++      return;
++    }
+     if (phase == 'authLifecycle') {
+       final apiRequests = await _runAuthLifecycle(checks);
+       _publish({
+@@ -254,8 +309,9 @@
+   PatientVaultScope scope,
+   String passphrase,
+   String recoveryCode,
+-  String sentinel,
+-) async {
++  String sentinel, {
++  bool prepareLegacyFixture = true,
++}) async {
+   final name = scope.databaseName;
+   final dek = SecretKeyData.randomWithBuffer(
+     Uint8List(32),
+@@ -278,7 +334,8 @@
+       ),
+     };
+     _writeEnvelopeStore(name, wrappers);
+-    await _writeVault(scope, keyBytes, sentinel);
++    await _writeVault(scope, keyBytes, sentinel,
++        prepareLegacyFixture: prepareLegacyFixture);
+   } finally {
+     keyBytes.fillRange(0, keyBytes.length, 0);
+     dek.destroy();
+@@ -348,13 +405,14 @@
+ Future<void> _writeVault(
+   PatientVaultScope scope,
+   List<int> key,
+-  String sentinel,
+-) async {
++  String sentinel, {
++  bool prepareLegacyFixture = true,
++}) async {
+   final name = scope.databaseName;
+   final vault = await _openVault(name, key);
+-  final database = AppDatabase.testPatientVault(
+-    vault.connection.executor,
++  final database = AppDatabase.forPatientVault(
+     scope,
++    qaEncryptedExecutor: vault.connection.executor,
+   );
+   try {
+     await database
+@@ -392,7 +450,7 @@
+       }),
+       'D7 v12 treatment declaration columns missing: $columnNames',
+     );
+-    if (scope.databaseName == _vaultA) {
++    if (prepareLegacyFixture && scope.databaseName == _vaultA) {
+       await _prepareV11MigrationFixture(database);
+     }
+   } finally {
+@@ -401,12 +459,30 @@
+   }
+ }
+ 
++Future<String> _readFactoryRow(PatientVaultScope scope, List<int> key) async {
++  final vault = await _openVault(scope.databaseName, key);
++  final database = AppDatabase.forPatientVault(
++    scope,
++    qaEncryptedExecutor: vault.connection.executor,
++  );
++  try {
++    final rows = await database.select(database.logEntries).get();
++    _expect(rows.length == 1, 'unexpected synthetic factory row count');
++    final version = await database.customSelect('PRAGMA user_version').getSingle();
++    _expect(version.read<int>('user_version') == 12, 'unexpected factory schema');
++    return rows.single.clientUuid;
++  } finally {
++    await database.close();
++    await vault.waitForWorkerClose();
++  }
++}
++
+ Future<String> _readVault(PatientVaultScope scope, List<int> key) async {
+   final name = scope.databaseName;
+   final vault = await _openVault(name, key);
+-  final database = AppDatabase.testPatientVault(
+-    vault.connection.executor,
++  final database = AppDatabase.forPatientVault(
+     scope,
++    qaEncryptedExecutor: vault.connection.executor,
+   );
+   try {
+     final rows = await database.select(database.logEntries).get();
+@@ -608,19 +684,28 @@
+   );
+   await auth.initialize();
+   final opened = <_VaultConnection>[];
++  var aKeyAvailable = false;
+   final controller = PatientVaultSessionController(
+     authChanges: auth,
+     resolveScope: auth.resolvePatientVaultScope,
+     openDatabase: (scope) {
+       final ownerId = scope.nativeDjangoUserId;
+       final key = switch (ownerId) {
+-        734 => keyA,
++        734 => aKeyAvailable ? keyA : null,
+         812 => keyB,
+         _ => throw StateError('Unexpected synthetic owner id: $ownerId'),
+       };
++      if (key == null) {
++        // The real scoped factory must reject an authenticated fixture without
++        // an encrypted executor; no worker, unencrypted fallback or vault.
++        return AppDatabase.forPatientVault(scope);
++      }
+       final vault = _openVaultSync(scope.databaseName, key);
+       opened.add(vault);
+-      return AppDatabase.testPatientVault(vault.connection.executor, scope);
++      return AppDatabase.forPatientVault(
++        scope,
++        qaEncryptedExecutor: vault.connection.executor,
++      );
+     },
+   );
+ 
+@@ -633,6 +718,18 @@
+     checks['no_active_vault_without_authenticated_owner'] = 'PASS';
+ 
+     await auth.signInWithEmail('a@synthetic.invalid', 'synthetic-password-A');
++    await _waitForSession(controller, null);
++    _expect(
++      auth.isRemoteCredentialVerified &&
++          !controller.hasVault &&
++          controller.activeDatabase == null &&
++          opened.isEmpty,
++      'verified synthetic owner without key published a vault or worker',
++    );
++    checks['authenticated_a_without_key_refuses_vault'] = 'PASS';
++
++    aKeyAvailable = true;
++    await controller.reconcile();
+     await _waitForSession(controller, _scopeA);
+     _expect(
+       auth.isRemoteCredentialVerified,
