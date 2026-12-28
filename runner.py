@@ -1,5 +1,5 @@
 """Public source-only, synthetic factory QA. Output enumerated status only."""
-import asyncio, json, pathlib, sys, tempfile, threading, secrets, hashlib
+import asyncio, json, pathlib, sys, tempfile, threading, secrets, hashlib, platform
 from collections import Counter
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +24,7 @@ def error_code(err):
     return next((x for x in sorted(CODES-{"OTHER","Error"},key=len,reverse=True) if x in msg),"OTHER")
 async def main():
     assert version("playwright")=="1.55.0"
+    assert platform.system()=="Darwin" and platform.machine()=="arm64"
     root=pathlib.Path(sys.argv[1]).resolve(strict=True)
     build=root/"flutter-build"
     assert all((build/n).is_file() and not (build/n).is_symlink() for n in REQUIRED)
@@ -58,9 +59,9 @@ async def main():
     try:
         async with async_playwright() as pw:
             with tempfile.TemporaryDirectory(prefix="d1-fixture-") as profile:
-                ctx=await pw.chromium.launch_persistent_context(profile,headless=True,service_workers="block")
+                ctx=await pw.webkit.launch_persistent_context(profile,headless=True,service_workers="block")
                 try:
-                    assert ctx.browser.version=="140.0.7339.16"
+                    assert ctx.browser.version=="26.0"
                     await ctx.route("**/*",request)
                     await ctx.route_web_socket("**/*",websocket)
                     await ctx.add_init_script(script="window.__d1SyntheticRecoveryA="+json.dumps(secrets.token_urlsafe(32))+";window.__d1SyntheticRecoveryB="+json.dumps(secrets.token_urlsafe(32))+";")
@@ -73,12 +74,14 @@ async def main():
                         stage=await mark.get_attribute("data-d1-qa-stage")
                         diag=await mark.get_attribute("data-d1-engine-failure")
                         valid=diag and ":" in diag and diag.split(":",1)[0] in {"ENGINE","RUNAPP","LOADER"} and diag.split(":",1)[1] in CODES
-                        return {"stage":stage if stage in STAGES else "NO_DART_MARKER","js":{k:(await mark.get_attribute("data-d1-"+k)=="1") for k in JS_MARKERS},"dart":{k:(await mark.get_attribute("data-d1-"+k)==v) for k,v in DART_MARKERS.items()},"failure":diag if valid else ("OTHER" if diag else None),"blocked":dict(blocked),"errors":dict(errors),"resources":dict(statuses),"workers":len(workers)}
+                        renderer=await mark.get_attribute("data-d1-renderer")
+                        return {"renderer":renderer if renderer in {"CPU","DEFAULT"} else "UNKNOWN","stage":stage if stage in STAGES else "NO_DART_MARKER","js":{k:(await mark.get_attribute("data-d1-"+k)=="1") for k in JS_MARKERS},"dart":{k:(await mark.get_attribute("data-d1-"+k)==v) for k,v in DART_MARKERS.items()},"failure":diag if valid else ("OTHER" if diag else None),"blocked":dict(blocked),"errors":dict(errors),"resources":dict(statuses),"workers":len(workers)}
                     try:
                         res=await page.goto(origin+"/flutter-build/index.html?phase=factoryOnly&run="+secrets.token_hex(16),wait_until="load",timeout=30000)
                         assert res and res.status==200
                         await page.wait_for_function("document.documentElement.getAttribute('data-d1-qa-stage') !== null",timeout=30000)
                         b=await safe_state()
+                        assert b["renderer"]=="CPU"
                         assert all(b["dart"].values())
                         assert all(b["js"][k] for k in JS_MARKERS[:-1]) and not blocked and not errors
                         print("D1_BOOT_PASS",json.dumps(b),flush=True)
