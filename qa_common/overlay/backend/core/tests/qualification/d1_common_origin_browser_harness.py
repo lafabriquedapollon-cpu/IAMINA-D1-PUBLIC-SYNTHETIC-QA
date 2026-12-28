@@ -120,6 +120,7 @@ class CommonQaHostBindings:
         require(len(sig)==64 and type(data["receipt"]) is str and len(data["receipt"])<=4096)
         fixture=Fixture(user,token,ctx,data["receipt"],sig,self.native_key)
         self.authority.attach_verified_native(fixture)
+        print("D1_PHASE_NATIVE_RECEIPT_PASS",flush=True)
         spki=_qa_raw(data["sessionPublic"],256)
         key=serialization.load_der_public_key(spki)
         require(isinstance(key,ec.EllipticCurvePublicKey) and
@@ -137,15 +138,18 @@ class CommonQaHostBindings:
         operation=data["operationId"]
         # The host runs actual PRF inspection and independent read-only store
         # observation; a page boolean or a native receipt alone cannot sign.
+        print("D1_PHASE_PRECOMMIT_BEGIN",flush=True)
         evidence,signature=self.authority.qualify_pre_admission(
             ctx=self.current,operation=operation,page=self.page)
         self.operation=operation
         self.pre_signed=True
+        print("D1_PHASE_PRECOMMIT_PASS",flush=True)
         return {"receipt":_qa_b64(evidence),"signature":_qa_b64(signature),
             "publicKey":_qa_b64(_qa_public(self.authority.terminal_public_key()))}
 
     def inspect_after_runtime(self):
         require(self.pre_signed and self.current is not None and self.operation is not None)
+        print("D1_PHASE_POST_TERMINAL_BEGIN",flush=True)
         reopened,marker=self.authority.inspect_terminal(ctx=self.current,
             operation=self.operation,page=self.page)
         # Exact integrated runtime owner is terminal; another owner cannot
@@ -166,6 +170,7 @@ class CommonQaHostBindings:
             raise RuntimeError("D1 terminal reissuance was not refused")
         self.transport.revoke(self.session)
         self.page=reopened
+        print("D1_PHASE_POST_TERMINAL_PASS",flush=True)
         return marker,reopened
 
     def terminal_key_pin(self):
@@ -203,9 +208,19 @@ def run_integrated_common_qa(*, entry_url, authority, native_public_key,
                         "hasUserVerification":True,"isUserVerified":True,
                         "automaticPresenceSimulation":True,"hasPrf":True}
                     })["authenticatorId"]
+                    print("D1_PHASE_BROWSER_BOOT_BEGIN",flush=True)
+                    allowed={"D1_PHASE_NATIVE_LOGIN_BEGIN","D1_PHASE_NATIVE_LOGIN_PASS",
+                      "D1_PHASE_NATIVE_ENROLL_BEGIN","D1_PHASE_NATIVE_ENROLL_PASS",
+                      "D1_PHASE_NATIVE_RECEIPT_BEGIN","D1_PHASE_PRF_PROVISION_BEGIN",
+                      "D1_PHASE_PRF_PROVISION_PASS","D1_PHASE_PRF_INSPECT_BEGIN",
+                      "D1_PHASE_PRF_INSPECT_PASS","D1_PHASE_PORT_BEGIN","D1_PHASE_PORT_PASS",
+                      "D1_PHASE_RUNTIME_BEGIN","D1_PHASE_RUNTIME_PASS"}
+                    page.on("console",lambda msg: print(msg.text,flush=True)
+                            if msg.text in allowed else None)
                     page.goto(entry_url,wait_until="load")
                     require(page.evaluate("location.origin")==ORIGIN)
                     page.wait_for_function("typeof window.iaminaD1CommonQaRun==='function'",timeout=30000)
+                    print("D1_PHASE_BROWSER_BOOT_PASS",flush=True)
                     bindings=CommonQaHostBindings(page=page,fixture_authority=authority,
                         native_public_key=native_public_key,transport=transport)
                     page.evaluate("""async ()=>{

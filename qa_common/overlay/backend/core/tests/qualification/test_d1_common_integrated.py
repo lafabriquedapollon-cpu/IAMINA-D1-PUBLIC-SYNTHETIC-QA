@@ -72,6 +72,7 @@ def _build_frontend(authority):
     pin=hashlib.sha256(key).hexdigest()
     # The ephemeral host key pin is injected into this one QA compilation,
     # not accepted from a browser request and never a product trust root.
+    print("D1_PHASE_COMPILE_BEGIN",flush=True)
     subprocess.run(["flutter","build","web","--release","--no-pub",
         "--no-wasm-dry-run","--no-web-resources-cdn","--base-href=/",
         "--target=tool/d1_common_qa_entry.dart",f"--output={out}",
@@ -82,6 +83,7 @@ def _build_frontend(authority):
         f"--dart-define=API_BASE_URL={ORIGIN}",
         f"--dart-define=IAMINA_D1_QA_TERMINAL_PUBLIC_KEY_SHA256={pin}"],
         cwd=source,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    print("D1_PHASE_COMPILE_PASS",flush=True)
     # QA-only bootstrap shell, real compiled runtime entry. No product shell,
     # no service worker, no external script or additional route.
     (out/"index.html").write_text(
@@ -112,11 +114,13 @@ def test_real_common_origin_two_owners(settings):
     settings.ALLOWED_HOSTS=[HOST]
     settings.CORS_ALLOWED_ORIGINS=[ORIGIN]
     _qualification(ORIGIN)
+    print("D1_PHASE_PG_BOOTSTRAP_BEGIN",flush=True)
     users=_fixture_users()
     native_key=ec.generate_private_key(ec.SECP256R1())
     native=QualificationAuthority(signing_key=native_key,origin=ORIGIN)
     authority=FreshFixtureAuthority(users)
     transport=CandidateTransport(authority,ORIGIN)
+    print("D1_PHASE_PG_BOOTSTRAP_PASS",flush=True)
     out,files=_build_frontend(authority)
     routes=types.ModuleType("d1_isolated_qa_urlconf")
     routes.urlpatterns=build_qa_urlpatterns(native_authority=native,
@@ -125,6 +129,7 @@ def test_real_common_origin_two_owners(settings):
     sys.modules[routes.__name__]=routes
     settings.ROOT_URLCONF=routes.__name__
     clear_url_caches()
+    print("D1_PHASE_TLS_SERVER_BEGIN",flush=True)
     cert,key=_runner_path("D1_QA_TLS_CERT"),_runner_path("D1_QA_TLS_KEY")
     ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -134,6 +139,7 @@ def test_real_common_origin_two_owners(settings):
     server.socket=ssl_context.wrap_socket(server.socket,server_side=True)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
+    print("D1_PHASE_TLS_SERVER_PASS",flush=True)
     try:
         result=run_integrated_common_qa(entry_url=ORIGIN+"/",authority=authority,
             native_public_key=native_key.public_key(),transport=transport,

@@ -46,12 +46,14 @@ Future<JSString> _runOwner(JSString emailValue,JSString passwordValue,
     final owner=ownerValue.toDartInt, email=emailValue.toDart;
     _require((owner==900001||owner==900002)&&email.endsWith('@example.invalid'));
     await auth.initialize();
+    print('D1_PHASE_NATIVE_LOGIN_BEGIN');
     await auth.signInWithEmail(email,passwordValue.toDart);
     final generation=auth.verifiedNativeAdmissionGeneration;
     final epoch=AuthService.authEpoch;
     final token=await auth.getIdToken();
     _require(generation!=null && token!=null && token!.startsWith('iamina.') &&
         auth.boundNativeAccountId==owner);
+    print('D1_PHASE_NATIVE_LOGIN_PASS');
     if(freshValue.toDart) {
       final raw=await _provision(token!.toJS,passwordValue.toDart.toJS,owner.toJS,
           epoch.toJS,generation!.toJS).toDart;
@@ -60,15 +62,19 @@ Future<JSString> _runOwner(JSString emailValue,JSString passwordValue,
           data['credential'] is String && data.containsKey('receipt') &&
           data.containsKey('signature')&&data.containsKey('publicKey'));
       if(data is! Map) throw StateError('D1_COMMON_QA_REFUSED');
+      print('D1_PHASE_PORT_BEGIN');
       await lock.provisionPrfCredentialForIsolatedQa(
         credential:AppLockCredential.decode(data['credential'] as String),
         receipt:_bytes(data['receipt']),signature:_bytes(data['signature']),
         publicKeyDer:_bytes(data['publicKey']));
+      print('D1_PHASE_PORT_PASS');
     }
     await lock.initialize();
+    print('D1_PHASE_RUNTIME_BEGIN');
     final proof=await qualifyCommonOriginRuntimeLease(auth:auth,lock:lock,
         expectedSyntheticOwner:owner);
     _require(proof.exactRead&&proof.durableRetired&&proof.owner==owner);
+    print('D1_PHASE_RUNTIME_PASS');
     completed=true;
     return jsonEncode({'owner':proof.owner,'epoch':proof.epoch,'generation':proof.generation,
         'exactRead':proof.exactRead,'durableRetired':proof.durableRetired,

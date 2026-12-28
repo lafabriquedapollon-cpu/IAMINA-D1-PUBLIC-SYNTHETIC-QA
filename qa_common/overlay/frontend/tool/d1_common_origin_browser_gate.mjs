@@ -161,10 +161,12 @@ export async function performHostInspection(operationId) {
   const saved=hostInspection;hostInspection=null; // one host inspection only
   let possession;
   try {
+    console.info('D1_PHASE_PRF_INSPECT_BEGIN');
     possession=await saved.bridge.acquire(JSON.stringify(saved.credential),saved.owner,liveQa);
     require(await saved.bridge.inspectProvisioning(possession,operationId,liveQa)===true);
     saved.bridge.revoke(possession);await saved.bridge.waitRevocation(possession);
     require(!saved.bridge.isLive(possession));possession=null;
+    console.info('D1_PHASE_PRF_INSPECT_PASS');
     return 'D1_REAL_PRF_INSPECTION_PASS';
   }finally{
     if(possession){saved.bridge.revoke(possession);await saved.bridge.waitRevocation(possession);}
@@ -176,10 +178,13 @@ export async function installCommonQaProvision(token,password,owner,epoch,genera
     typeof globalThis.iaminaQaAttachNative==='function'&&
     typeof globalThis.iaminaQaSignPreAdmission==='function');
   const proof=createNativeWebAuthnProof({origin:ORIGIN,isPending:liveQa});
+  console.info('D1_PHASE_NATIVE_ENROLL_BEGIN');
   const enrolled=await proof.enroll(token,password);
   require(enrolled.proofVerified===true&&enrolled.admissionAuthorized===false&&
     enrolled.prfAdvertised===true&&enrolled.credential?.origin===ORIGIN);
   await registerPrfCounter(enrolled.credential,liveQa);
+  console.info('D1_PHASE_NATIVE_ENROLL_PASS');
+  console.info('D1_PHASE_NATIVE_RECEIPT_BEGIN');
   const native=await qualifyNativeReceipt({token,password,credential:enrolled.credential,isPending:liveQa});
   const sessionKey=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
   require(sessionKey.privateKey.extractable===false);
@@ -201,6 +206,7 @@ export async function installCommonQaProvision(token,password,owner,epoch,genera
   const operationId=envelope.ticket.operationId;
   let possession;
   try {
+    console.info('D1_PHASE_PRF_PROVISION_BEGIN');
     possession=await bridge.acquire(JSON.stringify(enrolled.credential),owner,liveQa);
     require(await bridge.provisionAuthorized(possession,liveQa,grant)===true);
     bridge.revoke(possession);await bridge.waitRevocation(possession);
@@ -208,6 +214,7 @@ export async function installCommonQaProvision(token,password,owner,epoch,genera
   }finally{if(possession){bridge.revoke(possession);await bridge.waitRevocation(possession);}}
   // The host calls performHostInspection itself, reads the committed store,
   // and checks the native/vault terminal state before it signs any pre-proof.
+  console.info('D1_PHASE_PRF_PROVISION_PASS');
   hostInspection={bridge,credential:enrolled.credential,owner,operationId};
   const result=await globalThis.iaminaQaSignPreAdmission({operationId});
   require(hostInspection===null&&qKeys(result,['receipt','signature','publicKey']));

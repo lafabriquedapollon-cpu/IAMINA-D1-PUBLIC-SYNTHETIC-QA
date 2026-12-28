@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo '138daaedfe0d21806c7685d7ec58b9946d34e31a6f48e6103bea22191dfa37e7  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo 'fe08e5f92902b7e8439ea58b6d17e7e5b75016dcc71443cdebb0e517cc189ca7  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -152,7 +152,23 @@ jobs:
           test "$(getent ahostsv4 iamina-web.example.invalid | awk '{print $1}' | sort -u)" = 127.0.0.1
           export D1_QA_TLS_CERT="$tls/leaf.crt" D1_QA_TLS_KEY="$tls/leaf.key"
           export D1_QA_FRONTEND_ROOT="$GITHUB_WORKSPACE/source/frontend"
-          if python -m pytest -q --tb=no --disable-warnings core/tests/qualification/test_d1_common_integrated.py::test_real_common_origin_two_owners > "$tls/test.log" 2>&1; then
+          echo D1_PHASE_PYTEST_BEGIN
+          result=0
+          python -m pytest -q -s --tb=no --disable-warnings core/tests/qualification/test_d1_common_integrated.py::test_real_common_origin_two_owners > "$tls/test.log" 2>&1 || result=$?
+          python - "$tls/test.log" "$result" <<'PY'
+          import pathlib,sys
+          stages={"PG_BOOTSTRAP","COMPILE","TLS_SERVER","BROWSER_BOOT",
+                  "NATIVE_LOGIN","NATIVE_ENROLL","NATIVE_RECEIPT","PRF_PROVISION",
+                  "PRF_INSPECT","PRECOMMIT","PORT","RUNTIME","POST_TERMINAL"}
+          allowed={f"D1_PHASE_{stage}_{state}" for stage in stages for state in ("BEGIN","PASS")}
+          markers=[line.strip() for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
+                   if line.strip() in allowed]
+          for marker in markers:
+              print(marker)
+          if sys.argv[2]!="0":
+              print("D1_DIAG_LAST_PHASE="+(markers[-1] if markers else "BEFORE_PG_BOOTSTRAP"))
+          PY
+          if test "$result" -eq 0; then
             echo D1_COMMON_QA_TWO_OWNERS_NATIVE_PRF_PRE_POST_PASS
           else
             echo D1_COMMON_QA_REFUSED
