@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo '07b66031f5ddc29208d0c4898fc317b7c7a233160f32fbbc90d4bb69514ec6b1  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo '51affc5d2f30adbf8c1a4949e16edc350108867b3e0d41157a52d03f769a8c63  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -97,26 +97,68 @@ jobs:
           while read -r hash relative; do
             case "$relative" in *.mjs) node --check "source/${relative#overlay/}";; esac
           done < qa/qa_common/manifest.sha256
-      - name: Check exact unprivileged TLS listener availability
+      - name: Prepare isolated runner-only TCP socket relay
+        shell: bash
         run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(ps -p 1 -o comm=)" = systemd
+          test -x /usr/lib/systemd/systemd-socket-proxyd
+          test ! -e /run/systemd/system/iamina-d1-qa-tls.socket
+          test ! -e /run/systemd/system/iamina-d1-qa-tls.service
           python - <<'PY'
-          import errno,socket,sys
-          code="D1_TLS_PREFLIGHT_OTHER"
-          try:
-              listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
-              try:
-                  listener.bind(("127.0.0.1",443))
-              finally:
-                  listener.close()
-              print("D1_TLS_PREFLIGHT_BIND_PASS")
-          except OSError as exc:
-              code={errno.EACCES:"D1_TLS_PREFLIGHT_EACCES",
-                    errno.EPERM:"D1_TLS_PREFLIGHT_EPERM",
-                    errno.EADDRINUSE:"D1_TLS_PREFLIGHT_EADDRINUSE",
-                    errno.EADDRNOTAVAIL:"D1_TLS_PREFLIGHT_EADDRNOTAVAIL"}.get(exc.errno,code)
-              print(code)
-              sys.exit(1)
+          import socket
+          with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+              listener.bind(("127.0.0.1",8443))
+          print("D1_TLS_BACKEND_PREFLIGHT_PASS")
           PY
+          test -z "$(ss -ltnH 'sport = :443')"
+          units="$RUNNER_TEMP/d1-common-systemd"
+          mkdir -m 700 "$units"
+          cat > "$units/iamina-d1-qa-tls.socket" <<'UNIT'
+          [Unit]
+          Description=IAMINA isolated QA TLS loopback listener
+          [Socket]
+          ListenStream=127.0.0.1:443
+          Accept=no
+          Service=iamina-d1-qa-tls.service
+          IPAddressDeny=any
+          IPAddressAllow=127.0.0.1/32
+          UNIT
+          cat > "$units/iamina-d1-qa-tls.service" <<'UNIT'
+          [Unit]
+          Description=IAMINA isolated QA encrypted TCP passthrough
+          Requires=iamina-d1-qa-tls.socket
+          After=iamina-d1-qa-tls.socket
+          [Service]
+          ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8443
+          DynamicUser=yes
+          NoNewPrivileges=yes
+          CapabilityBoundingSet=
+          AmbientCapabilities=
+          IPAddressDeny=any
+          IPAddressAllow=127.0.0.1/32
+          RestrictAddressFamilies=AF_INET AF_UNIX
+          RestrictNetworkInterfaces=lo
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+          PrivateDevices=yes
+          RestrictSUIDSGID=yes
+          LockPersonality=yes
+          UNIT
+          systemd-analyze verify "$units/iamina-d1-qa-tls.socket" "$units/iamina-d1-qa-tls.service"
+          touch "$units/created-by-this-run"
+          sudo install -m 644 "$units/iamina-d1-qa-tls.socket" /run/systemd/system/iamina-d1-qa-tls.socket
+          sudo install -m 644 "$units/iamina-d1-qa-tls.service" /run/systemd/system/iamina-d1-qa-tls.service
+          sudo systemctl daemon-reload
+          sudo systemctl start iamina-d1-qa-tls.socket
+          systemctl is-active --quiet iamina-d1-qa-tls.socket
+          test "$(ss -ltnH 'sport = :443' | awk '{print $4}')" = '127.0.0.1:443'
+          test "$(systemctl show -p DynamicUser --value iamina-d1-qa-tls.service)" = yes
+          test "$(systemctl show -p NoNewPrivileges --value iamina-d1-qa-tls.service)" = yes
+          test "$(systemctl show -p RestrictNetworkInterfaces --value iamina-d1-qa-tls.service)" = lo
+          echo D1_TLS_LOOPBACK_RELAY_READY
       - name: Exact Flutter SDK
         run: |
           set -euo pipefail
@@ -190,14 +232,31 @@ jobs:
               print("D1_DIAG_LAST_PHASE="+(markers[-1] if markers else "BEFORE_PG_BOOTSTRAP"))
           PY
           if test "$result" -eq 0; then
+            pid="$(systemctl show -p MainPID --value iamina-d1-qa-tls.service)"
+            test "$pid" -gt 0
+            sudo python3 - "$pid" <<'PY'
+          import pathlib,sys
+          lines=pathlib.Path("/proc/"+sys.argv[1]+"/status").read_text().splitlines()
+          uid=next(x.split()[1:] for x in lines if x.startswith("Uid:"))
+          caps=next(x.split()[1] for x in lines if x.startswith("CapEff:"))
+          assert all(int(x)>0 for x in uid) and int(caps,16)==0
+          print("D1_TLS_RELAY_UNPRIVILEGED_PASS")
+          PY
             echo D1_COMMON_QA_TWO_OWNERS_NATIVE_PRF_PRE_POST_PASS
           else
             echo D1_COMMON_QA_REFUSED
             exit 1
           fi
-      - name: Remove runner-only trust
+      - name: Remove runner-only TLS listener and trust
         if: always()
         run: |
+          if test -f "$RUNNER_TEMP/d1-common-systemd/created-by-this-run"; then
+            sudo systemctl stop iamina-d1-qa-tls.socket iamina-d1-qa-tls.service 2>/dev/null || true
+            sudo rm -f /run/systemd/system/iamina-d1-qa-tls.socket /run/systemd/system/iamina-d1-qa-tls.service
+            sudo systemctl daemon-reload
+            test -z "$(ss -ltnH 'sport = :443')" || exit 1
+            rm -rf "$RUNNER_TEMP/d1-common-systemd"
+          fi
           sudo rm -f /usr/local/share/ca-certificates/iamina-d1-qa.crt
           sudo update-ca-certificates >/dev/null
           if command -v certutil >/dev/null && test -d "$HOME/.pki/nssdb"; then

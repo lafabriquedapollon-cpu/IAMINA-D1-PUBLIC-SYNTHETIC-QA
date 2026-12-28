@@ -106,6 +106,7 @@ def _build_frontend(authority):
 def test_real_common_origin_two_owners(settings):
     assert os.environ.get("GITHUB_ACTIONS")=="true"
     assert os.environ.get("D1_COMMON_QA_RUNNER")=="1"
+    assert os.geteuid()!=0  # never run Python/Chromium as root
     settings.IAMINA_D1_HTTP_MODE="admission"
     settings.IAMINA_D1_WEB_ORIGIN=ORIGIN
     settings.IAMINA_D1_WEBAUTHN_HTTP_ENABLED=True
@@ -140,7 +141,7 @@ def test_real_common_origin_two_owners(settings):
     application=get_wsgi_application()
     print("D1_PHASE_TLS_WSGI_APP_PASS",flush=True)
     print("D1_PHASE_TLS_BIND_BEGIN",flush=True)
-    server=make_server("127.0.0.1",443,application,
+    server=make_server("127.0.0.1",8443,application,
         server_class=_LocalTLS,handler_class=_SecureRequest)
     print("D1_PHASE_TLS_BIND_PASS",flush=True)
     print("D1_PHASE_TLS_WRAP_BEGIN",flush=True)
