@@ -1,0 +1,135 @@
+name: IAMINA product setup evidence SQLSTATE QA R2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-product-setup-evidence-r2
+  cancel-in-progress: false
+jobs:
+  receipt-contract:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-qa-synthetic-not-for-production
+      DEBUG: 'True'
+      ALLOWED_HOSTS: iamina-web.example.invalid
+      CORS_ALLOWED_ORIGINS: https://iamina-web.example.invalid
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6389/0
+      FIREBASE_CREDENTIALS_PATH: ''
+      ENABLE_FIREBASE_MIGRATION: 'False'
+      GEMINI_API_KEY: ''
+      GOOGLE_API_KEY: ''
+      GROQ_API_KEY: ''
+      OPENAI_API_KEY: ''
+      ANTHROPIC_API_KEY: ''
+      KIMI_API_KEY: ''
+      LLM_PROVIDER: fallback
+      USE_KIMI: 'False'
+      MEDICAL_PILOT_MODE: 'False'
+      LLM_MEDICAL_STREAMING: 'False'
+      NARRATION_PROTECTED_PROVIDER_SHADOW: 'False'
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: 'False'
+      ALLOW_INSULIN_ADVICE: 'False'
+      ALLOW_DIAGNOSIS: 'False'
+      D1_COMMON_QA_RUNNER: '1'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify status and journal source
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test ! -e source/.env && test ! -e source/backend/.env
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_status.py)" = 8c0cf4b4a329cba3a3b32162897f19c548b16d46
+          test "$(git hash-object qa/qa_product_vault/test_d1_product_vault_status.py)" = d4523e24d1906897ad47b2379bc9f53980e08d82
+          test ! -e source/backend/core/d1_product_vault_status.py
+          test ! -e source/backend/core/tests/test_d1_product_vault_status.py
+          cp qa/qa_product_vault/d1_product_vault_status.py source/backend/core/
+          cp qa/qa_product_vault/test_d1_product_vault_status.py source/backend/core/tests/
+          test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal_model.py)" = c84b88157fcb03f5da5ffba71308bb02f0840f6b
+          test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal.py)" = 375df76e85225469aa031963d00e4fd355718109
+          test "$(git hash-object qa/qa_product_journal/0030_d1_product_setup_journal.py)" = 3d72857aec40780cf5abb80f4072dde747e9d297
+          test "$(git hash-object qa/qa_product_journal/models_init.py)" = cd76619b0895e137dbf1ee8de595cede98c92187
+          test "$(git hash-object qa/qa_product_journal/test_d1_product_setup_journal.py)" = dad45722b57b2b910589876496d9a0729726d9a6
+          test "$(git hash-object source/backend/core/models/__init__.py)" = eef52c80f19533fb543e319e6633a67105b50e89
+          test ! -e source/backend/core/models/d1_product_setup_journal.py
+          test ! -e source/backend/core/d1_product_setup_journal.py
+          test ! -e source/backend/core/migrations/0030_d1_product_setup_journal.py
+          test ! -e source/backend/core/tests/test_d1_product_setup_journal.py
+          cp qa/qa_product_journal/models_init.py source/backend/core/models/__init__.py
+          cp qa/qa_product_journal/d1_product_setup_journal_model.py source/backend/core/models/d1_product_setup_journal.py
+          cp qa/qa_product_journal/d1_product_setup_journal.py source/backend/core/
+          cp qa/qa_product_journal/0030_d1_product_setup_journal.py source/backend/core/migrations/
+          cp qa/qa_product_journal/test_d1_product_setup_journal.py source/backend/core/tests/
+          test "$(git hash-object qa/qa_product_receipt/d1_product_setup_journal_model.py)" = 2eb9a8fc973743b5479a699eadae4d382aced673
+          test "$(git hash-object qa/qa_product_receipt/d1_product_receipt_attempt.py)" = 1d0878a6d808b80e43e8367631c556e0a66c3838
+          test "$(git hash-object qa/qa_product_receipt/d1_product_setup_journal.py)" = d57e77c4cc6f4075278f65eb34fa890b008a9139
+          test "$(git hash-object qa/qa_product_receipt/d1_product_receipt_authority.py)" = 8268e2dd89cded2e3ed54c79c21fe89911353e43
+          test "$(git hash-object qa/qa_product_receipt_r2/0031_d1_product_setup_evidence.py)" = abb8e8fe2fdd236e504edb2435a1d388c3da0d35
+          test "$(git hash-object qa/qa_product_receipt/models_init.py)" = 5f24df8d453cfcc1adc2fb3199852f74849266bb
+          test "$(git hash-object qa/qa_product_receipt/test_d1_product_receipt_authority.py)" = 84dab5b7785aeae5ac4b97841fa7eba11d8b63af
+          test "$(git hash-object qa/qa_product_receipt/README.md)" = 43328796809c90982aa75e7be4aeb55608be946f
+          test ! -e source/backend/core/models/d1_product_receipt_attempt.py
+          test ! -e source/backend/core/d1_product_receipt_authority.py
+          test ! -e source/backend/core/migrations/0031_d1_product_setup_evidence.py
+          test ! -e source/backend/core/tests/test_d1_product_receipt_authority.py
+          cp qa/qa_product_receipt/models_init.py source/backend/core/models/__init__.py
+          cp qa/qa_product_receipt/d1_product_setup_journal_model.py source/backend/core/models/d1_product_setup_journal.py
+          cp qa/qa_product_receipt/d1_product_setup_journal.py source/backend/core/
+          cp qa/qa_product_receipt/d1_product_receipt_attempt.py source/backend/core/models/
+          cp qa/qa_product_receipt/d1_product_receipt_authority.py source/backend/core/
+          cp qa/qa_product_receipt_r2/0031_d1_product_setup_evidence.py source/backend/core/migrations/
+          cp qa/qa_product_receipt/test_d1_product_receipt_authority.py source/backend/core/tests/
+          python -B -c 'import ast,pathlib; [ast.parse(p.read_text(),str(p)) for p in pathlib.Path("qa/qa_product_receipt").glob("*.py")]'
+      - name: Native qualification dependencies
+        working-directory: source/backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Verified native product evidence and journal regression (no grant)
+        working-directory: source/backend
+        run: |
+          set -euo pipefail
+          python -m pytest -q --tb=short core/tests/test_d1_product_setup_journal.py core/tests/test_d1_product_receipt_authority.py
+          echo D1_PRODUCT_SETUP_EVIDENCE_CONTRACT_ONLY_PASS
