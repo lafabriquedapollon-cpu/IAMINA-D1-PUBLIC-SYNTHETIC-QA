@@ -100,16 +100,16 @@ jobs:
           test "$(git hash-object qa/qa_product_initial/d1_product_initial_http.py)" = 6d168d407d7d1a32e60190fb2734ad8afeee92e7
           test "$(git hash-object qa/qa_product_initial/d1_http_quarantine.py)" = 82639983390ff154b4c4965dbb58b93e3be3a7eb
           test "$(git hash-object qa/qa_product_initial/urls.py)" = 5ce183b1e92a4fedcd32a30f1c575b47f2b182e6
-          test "$(git hash-object qa/qa_product_initial/product_native_prf_host.mjs)" = 81875e3a89373d1c03aab1ab669e9203fd431852
+          test "$(git hash-object qa/qa_product_initial/product_native_prf_host.mjs)" = 4b7dd18ee5c3c1424d834b4aa4d941a98d25bfbb
           test "$(git hash-object qa/qa_product_initial/product_local_durability.mjs)" = 6e19323c4afdbd0195798497e168292cfb779cb3
           test "$(git hash-object qa/qa_product_initial/product_admission_store.mjs)" = aa25117e7803dda374cb67ecc46a0e1217b1a9fe
-          test "$(git hash-object qa/qa_product_initial/product_runtime_bridge.mjs)" = 24057e6a4620387d755f2fdd05268467a414ef25
-          test "$(git hash-object qa/qa_product_initial/d1_dev_qa_signin.dart)" = b1edb941c50b28b7cec56fcb337fa91f47a57e46
+          test "$(git hash-object qa/qa_product_initial/product_runtime_bridge.mjs)" = 8e3f211875b14cc4ee8826cd4373d0ba31d345d3
+          test "$(git hash-object qa/qa_product_initial/d1_dev_qa_signin.dart)" = a113fb9d3655cce8820574f086fc76bdb183369f
           test "$(git hash-object qa/qa_product_initial/d2_guest_entry.dart)" = 6abb95b5fdcc3bb9e7771197d8d09f6c40e96de8
           test "$(git hash-object qa/qa_product_initial/main.dart)" = 6f473faaf21709e89e0245c3c09232c41f535c33
           test "$(git hash-object qa/qa_product_initial/product_runtime_bootstrap.mjs)" = 720f8aa181d320c0c9c9539a4b8b38986d5b83be
           test "$(git hash-object qa/qa_product_initial/index.html)" = 96a3f66b87c32b7661d584b2be971d1f2453f427
-          test "$(git hash-object qa/qa_product_initial/test_d1_actual_dev_product.py)" = 8a311222d7e2d0934cea205bca3b3251e8ef15ec
+          test "$(git hash-object qa/qa_product_initial/test_d1_actual_dev_product.py)" = c4c2279760354df56f5b008184bf3e8ec932dcce
           test "$(git hash-object qa/qa_product_journal/0030_d1_product_setup_journal.py)" = 3d72857aec40780cf5abb80f4072dde747e9d297
           test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal.py)" = 375df76e85225469aa031963d00e4fd355718109
           test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal_model.py)" = c84b88157fcb03f5da5ffba71308bb02f0840f6b
@@ -291,7 +291,7 @@ jobs:
           result=0
           python -m pytest -q -s --tb=no --disable-warnings core/tests/qualification/test_d1_actual_dev_product.py::test_actual_dev_product_ui > "$tls/test.log" 2>&1 || result=$?
           python - "$tls/test.log" "$result" <<'PY'
-          import pathlib,sys
+          import pathlib,sys,re
           stages={"PG_BOOTSTRAP","COMPILE","TLS_SERVER","TLS_CERT_LOAD","TLS_WSGI_APP",
                   "TLS_BIND","TLS_WRAP","TLS_THREAD_START","BROWSER_BOOT",
                   "PLAYWRIGHT_START","CHROMIUM_SANDBOX_LAUNCH","CHROMIUM_CONTEXT",
@@ -321,6 +321,17 @@ jobs:
                  "D1_PRODUCT_E2E_RELOAD_PASS","D1_PRODUCT_E2E_PHYSICAL_TAB_REOPEN_NOT_QUALIFIED"}
           actual=set(pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines())
           for marker in sorted(actual & exact): print(marker)
+          trace_names={"AUTH_OK","PREPARE_START","PREPARE_OK","ENROLL_OK","NATIVE_BEGIN_OK",
+                       "PRF_OK","NATIVE_VERIFY_OK","NATIVE_REFUSED","LOCAL_META","ENVELOPE_CREATED",
+                       "LOCAL_CREATED","META_READY","EXISTING_ENVELOPE","LEASE_READY","RUNTIME_OPEN",
+                       "RUNTIME_READ","DART_REFUSED","BRIDGE_REFUSED","SUBMIT_CLICKED"}
+          trace_http=r"D1_TRACE_HTTP_(LOGIN|LOGOUT|PREPARE|ENROLL_BEGIN|ENROLL_FINISH|INITIAL_BEGIN|INITIAL_CONSUME|EXISTING_BEGIN|EXISTING_VERIFY)_[1-5][0-9]{2}"
+          trace_fail=r"D1_TRACE_FAIL_(NAV|SUBMIT|LOCAL_PROOF|LOCAL_MARKER|HTTP_RESULTS|DB_RESULT|LOCK)_(AssertionError|TimeoutError|Error|TargetClosedError|TypeError|RuntimeError|DatabaseError|OTHER)"
+          for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              line=line.strip()
+              if line in {"D1_TRACE_"+name for name in trace_names} or re.fullmatch(trace_http,line) or re.fullmatch(trace_fail,line):
+                  print(line)
+
           if sys.argv[2]=="0" and not exact.issubset(actual):
               raise SystemExit("D1_PRODUCT_MARKER_MISSING")
           if sys.argv[2]!="0":
