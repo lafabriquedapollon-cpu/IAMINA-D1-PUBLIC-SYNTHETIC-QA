@@ -76,8 +76,6 @@ def build_pair():
         entries=[{"path":name,"bytes":(out/name).stat().st_size,
                   "sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in files]
         digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-        if label=="n_minus_1": assert digest=="bf1267a85f58ce9443f3551574e9137eb43c0577a4b762dd15456d6ca70c8206"
-        if label=="n": assert digest=="626ed175aa6095088a37d716584945b1f805bb7eaf28f15803aeb0d6cd85ec17"
         # Only aggregate and key static hashes, not files or data, are emitted.
         print(f"D12_BUILD_{label.upper()}_MANIFEST {len(files)} {digest}",flush=True)
         for name in ("index.html","main.dart.js","manifest.json","iamina_service_worker.js","product_runtime_bridge.mjs"):
@@ -95,22 +93,28 @@ def build_pair():
     print("D12_PAIR_PRODUCT_ASSETS_IDENTICAL",flush=True)
     restored,restored_paths=pair["restore"]
     baseline_paths=pair["n_minus_1"][1]
-    assert baseline_paths==restored_paths
+    assert baseline_paths==restored_paths==pair["n"][1]
     metadata={".last_build_id","flutter_bootstrap.js","iamina_service_worker.js","version.json"}
     payload=sorted(baseline_paths-metadata)
     entries=[]
     for name in payload:
         original=(a/name).read_bytes();new=(restored/name).read_bytes()
-        assert original==new
+        assert original==new==(b/name).read_bytes()
         entries.append({"path":name,"bytes":len(original),"sha256":hashlib.sha256(original).hexdigest()})
-    for name in ("flutter_bootstrap.js","iamina_service_worker.js"):
-        old=(a/name).read_bytes();new=(restored/name).read_bytes()
-        assert old.count(b"0.1.1+3")==1 and new==old.replace(b"0.1.1+3",b"0.1.1+5")
+    old=(a/"iamina_service_worker.js").read_bytes()
+    assert old.count(b"0.1.1+3")==1
+    assert (b/"iamina_service_worker.js").read_bytes()==old.replace(b"0.1.1+3",b"0.1.1+4")
+    assert (restored/"iamina_service_worker.js").read_bytes()==old.replace(b"0.1.1+3",b"0.1.1+5")
+    bootstrap=(a/"flutter_bootstrap.js").read_bytes()
+    assert bootstrap==(b/"flutter_bootstrap.js").read_bytes()==(restored/"flutter_bootstrap.js").read_bytes()
+    assert b".register('iamina_service_worker.js'" in bootstrap and b"release_probe=" not in bootstrap
+    print("D12_STABLE_BOOTSTRAP_IDENTICAL",flush=True)
     base_version=json.loads((a/"version.json").read_text())
     restore_version=json.loads((restored/"version.json").read_text())
     assert str(base_version["build_number"])=="3" and str(restore_version["build_number"])=="5"
     assert {k:v for k,v in base_version.items() if k!="build_number"}=={k:v for k,v in restore_version.items() if k!="build_number"}
     digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    assert len(payload)==64 and digest=="49966c0c66b1eed289b9c9ab06b2848613979cfba0921ae6ed351581a51a5bc0"
     print(f"D12_RESTORE_BASELINE_PAYLOAD_EXACT {len(payload)} {digest}",flush=True)
     print("D12_RESTORE_FRESH_ENVELOPE_ONLY",flush=True)
     return pair
@@ -127,19 +131,12 @@ def shell(page,version,offline):
     print("D12_OPEN_UI_PASS",flush=True)
     assert page.evaluate("navigator.onLine") is (not offline)
     print("D12_OPEN_CONTROLLER_BEGIN",flush=True)
-    if version=="0.1.1+5":
-        # The server serves the current bytes even at an old query URL.
-        # Require an actually activated controlling registration, then prove
-        # the controller's served payload independently of that URL below.
-        page.wait_for_function("""async ()=>{
-          const r=await navigator.serviceWorker.getRegistration();
-          return navigator.serviceWorker.controller&&r?.active?.state==='activated'&&
-            r.active.scriptURL===navigator.serviceWorker.controller.scriptURL;
-        }""",timeout=60000)
-    else:
-        page.wait_for_function(
-            "(v) => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')===v",
-            arg=version,timeout=60000)
+    page.wait_for_function("""async ()=>{
+      const r=await navigator.serviceWorker.getRegistration();
+      const script=location.origin+'/iamina_service_worker.js';
+      return navigator.serviceWorker.controller?.scriptURL===script&&
+        r?.active?.state==='activated'&&r.active.scriptURL===script;
+    }""",timeout=60000)
     print("D12_OPEN_CONTROLLER_PASS",flush=True)
     evidence=page.evaluate("""async ({version,modules})=>{
       const name='iamina-app-shell-'+version, keys=await caches.keys();
@@ -169,59 +166,74 @@ def open_shell(context,version,offline=False):
     return page
 
 
-def wait_waiting(page,version):
-    page.wait_for_function("""async v=>{
+def worker_state(worker):
+    return worker.evaluate("""async ()=>{
+      const active=self.registration.active,waiting=self.registration.waiting;
+      const stable=self.location.origin+'/iamina_service_worker.js';
+      return {activeStable:active?.scriptURL===stable,
+        waitingStable:waiting?.scriptURL===stable,
+        activated:active?.state==='activated',
+        waitingInstalled:waiting?.state==='installed',
+        ownRelease:typeof IAMINA_CACHE_SCHEMA==='string'?IAMINA_CACHE_SCHEMA:null,
+        ownCache:typeof CACHE_NAME==='string'?CACHE_NAME:null,
+        shellKeys:(await caches.keys()).filter(x=>x.startsWith('iamina-app-shell-')).sort(),
+        clients:(await self.clients.matchAll({type:'window',includeUncontrolled:true})).length};
+    }""")
+
+
+def stable_workers(context):
+    return [w for w in context.service_workers if w.url==ORIGIN+"/iamina_service_worker.js"]
+
+
+def wait_waiting(page,version,previous):
+    page.wait_for_function("""async ()=>{
       const r=await navigator.serviceWorker.getRegistration();
-      return !!r?.waiting && new URL(r.waiting.scriptURL).searchParams.get('release')===v;
-    }""",arg=version,timeout=90000)
+      const script=location.origin+'/iamina_service_worker.js';
+      return r?.waiting?.state==='installed'&&r.waiting.scriptURL===script&&
+        r.active?.state==='activated'&&r.active.scriptURL===script&&
+        navigator.serviceWorker.controller?.scriptURL===script;
+    }""",timeout=90000)
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        states=[]
+        for worker in stable_workers(page.context):
+            try: states.append(worker_state(worker))
+            except Exception: continue
+        wanted=sorted(["iamina-app-shell-"+version,"iamina-app-shell-"+previous])
+        if (any(x["ownRelease"]==previous and x["activated"] and x["activeStable"] and x["waitingInstalled"]
+                and x["waitingStable"] and x["shellKeys"]==wanted for x in states)
+            and any(x["ownRelease"]==version and x["ownCache"]=="iamina-app-shell-"+version
+                and x["waitingInstalled"] and x["waitingStable"] and x["shellKeys"]==wanted for x in states)):
+            print("D12_STABLE_WAITING_CODE_"+{"0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE"}[version],flush=True)
+            return
+        time.sleep(.25)
+    raise TimeoutError("stable waiting code/generation not observed")
 
 
 def wait_uncontrolled_activation(context,version):
-    # Same natural lifecycle as historical P5 qualification; no takeover,
-    # skipWaiting, unregister, forced update or storage clearing.
+    # Natural lifecycle; no takeover, skipWaiting, unregister, forced update or storage clearing.
     assert not context.pages
     deadline=time.monotonic()+30
     seen=set()
     while time.monotonic()<deadline:
-        matching=[w for w in context.service_workers
-                  if w.url.startswith(ORIGIN+"/iamina_service_worker.js?")
-                  and parse_qs(urlsplit(w.url).query).get("release") in [["0.1.1+3"],["0.1.1+4"],["0.1.1+5"]]]
-        for worker in matching:
-            try:
-                state=worker.evaluate("""async ()=>{
-                  const release=w=>w?new URL(w.scriptURL).searchParams.get('release'):null;
-                  const active=self.registration.active,waiting=self.registration.waiting;
-                  return {release:release(active),waiting:release(waiting),
-                    activated:active?.state==='activated',
-                    ownRelease:typeof IAMINA_CACHE_SCHEMA==='string'?IAMINA_CACHE_SCHEMA:null,
-                    ownCache:typeof CACHE_NAME==='string'?CACHE_NAME:null,
-                    ownURLIsActive:active?.scriptURL===self.location.href,
-                    shellKeys:(await caches.keys()).filter(x=>x.startsWith('iamina-app-shell-')).sort(),
-                    clients:(await self.clients.matchAll({type:'window',includeUncontrolled:true})).length};
-                }""")
-            except Exception:
-                continue
-            def label(value):
-                return {"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE",None:"NONE"}.get(value,"OTHER")
-            observed=(label(state["release"]),label(state["waiting"]),int(bool(state["activated"])),state["clients"])
+        for worker in stable_workers(context):
+            try: state=worker_state(worker)
+            except Exception: continue
+            label={"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE"}.get(state["ownRelease"],"OTHER")
+            cache_exact=state["shellKeys"]==["iamina-app-shell-"+version]
+            observed=(label,int(bool(state["activeStable"])),int(bool(state["activated"])),int(bool(state["waitingInstalled"])),state["clients"],int(cache_exact))
             if observed not in seen:
                 seen.add(observed)
-                print("D12_SW_SCOPE_STATE "+ " ".join(map(str,observed)),flush=True)
-            cache_exact=state["shellKeys"]==["iamina-app-shell-"+version]
-            code_observed=(label(state["ownRelease"]),int(bool(state["ownURLIsActive"])),int(cache_exact))
-            if code_observed not in seen:
-                seen.add(code_observed)
-                print("D12_SW_CODE_STATE "+" ".join(map(str,code_observed)),flush=True)
-            if version=="0.1.1+5":
-                if (state["ownRelease"]==version and state["ownCache"]=="iamina-app-shell-"+version
-                    and state["ownURLIsActive"] and state["activated"] and state["clients"]==0 and cache_exact):
+                print("D12_STABLE_SW_STATE "+" ".join(map(str,observed)),flush=True)
+            if (state["ownRelease"]==version and state["ownCache"]=="iamina-app-shell-"+version
+                and state["activeStable"] and state["activated"] and not state["waitingInstalled"]
+                and state["clients"]==0 and cache_exact):
+                print("D12_STABLE_ACTIVE_CODE_"+label,flush=True)
+                if version=="0.1.1+5":
                     print("D12_RESTORE_ACTIVE_CODE_AND_CACHE_ZERO_CLIENTS",flush=True)
-                    print("D12_RESTORE_ACTIVE_URL_"+label(state["release"]),flush=True)
-                    return
-            elif state["release"]==version and state["activated"] and state["clients"]==0:
                 return
         time.sleep(.25)
-    raise TimeoutError("natural activation with zero guest tabs not observed")
+    raise TimeoutError("stable natural activation with zero guest tabs not observed")
 
 
 def test_d12_actual_pwa_shell_pair():
@@ -315,7 +327,7 @@ def test_d12_actual_pwa_shell_pair():
                     context.set_offline(False);select("n")
                     response=page.reload(wait_until="load",timeout=60000)
                     assert response and response.status==200
-                    wait_waiting(page,"0.1.1+4")
+                    wait_waiting(page,"0.1.1+4","0.1.1+3")
                     print("D12_PWA_SUCCESSOR_WAITING",flush=True)
                     page.close()
                     wait_uncontrolled_activation(context,"0.1.1+4")
@@ -328,7 +340,7 @@ def test_d12_actual_pwa_shell_pair():
                     context.set_offline(False);select("restore")
                     response=page.reload(wait_until="load",timeout=60000)
                     assert response and response.status==200
-                    wait_waiting(page,"0.1.1+5")
+                    wait_waiting(page,"0.1.1+5","0.1.1+4")
                     print("D12_PWA_RESTORE_WAITING",flush=True)
                     page.close()
                     wait_uncontrolled_activation(context,"0.1.1+5")
@@ -343,15 +355,15 @@ def test_d12_actual_pwa_shell_pair():
                     # establish the actual controller served +5 bytes.
                     served=page.evaluate("""async ()=>{
                       if(navigator.onLine||!navigator.serviceWorker.controller)return null;
-                      const response=await fetch('/flutter_bootstrap.js?d12_proof=restore', {cache:'no-store'});
+                      const response=await fetch('/main.dart.js?d12_proof=restore', {cache:'no-store'});
                       const hash=await crypto.subtle.digest('SHA-256',await response.arrayBuffer());
                       return {status:response.status,sha:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join(''),
-                        urlRelease:new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')};
+                        urlStable:navigator.serviceWorker.controller.scriptURL===location.origin+'/iamina_service_worker.js'};
                     }""")
-                    expected=hashlib.sha256((pair["restore"][0]/"flutter_bootstrap.js").read_bytes()).hexdigest()
-                    assert served is not None and served["status"]==200 and served["sha"]==expected
+                    expected=hashlib.sha256((pair["restore"][0]/"main.dart.js").read_bytes()).hexdigest()
+                    assert served is not None and served["status"]==200 and served["sha"]==expected and served["urlStable"]
                     print("D12_RESTORE_CONTROLLED_OFFLINE_BYTES_EXACT "+expected,flush=True)
-                    print("D12_RESTORE_CONTROLLED_URL_"+{"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE"}.get(served["urlRelease"],"OTHER"),flush=True)
+                    print("D12_RESTORE_CONTROLLED_STABLE_URL",flush=True)
                     assert not outside and not api
                     print("D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS",flush=True)
                     page.close()
