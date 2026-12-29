@@ -80,13 +80,16 @@ export function createProductNativePrfHost({origin,verifiedSession,bearer,passwo
       let credential=expectedCredential;
       if(create){
         require(expectedCredential===null);
+        console.info('D1_TRACE_PREPARE_START');
         const pending=await post('initial/prepare',{});
         require(exact(pending,['setupPending','initialConsumed','admissionAuthorized'])&&
           pending.setupPending===true&&pending.initialConsumed===false&&pending.admissionAuthorized===false);
+        console.info('D1_TRACE_PREPARE_OK');
         const proof=createNativeWebAuthnProof({origin,isPending:current});
         const enrollment=await proof.enroll(bearer,password);
         require(enrollment.proofVerified===true&&enrollment.admissionAuthorized===false&&enrollment.prfAdvertised===true);
         credential=enrollment.credential;
+        console.info('D1_TRACE_ENROLL_OK');
       }
       require(credential&&credential.origin===origin&&credential.rpId===location.hostname&&
         raw(credential.credentialId,1024).length>0);
@@ -97,6 +100,7 @@ export function createProductNativePrfHost({origin,verifiedSession,bearer,passwo
         begin.initialConsumed===false&&begin.admissionAuthorized===false&&
         begin.credentialId===credential.credentialId);
       const challenge=raw(begin.proofChallenge,32);require(challenge.length===32);
+      console.info('D1_TRACE_NATIVE_BEGIN_OK');
       const prfInput=new Uint8Array(await crypto.subtle.digest('SHA-256',
         encoder.encode(JSON.stringify(['IAMINA-PRODUCT-LOCAL-PRF-V1',origin,initial.owner,credential.credentialId]))));
       live();
@@ -108,6 +112,7 @@ export function createProductNativePrfHost({origin,verifiedSession,bearer,passwo
       const output=assertion.getClientExtensionResults()?.prf?.results?.first;
       require(output instanceof ArrayBuffer&&output.byteLength===32);
       local=new Uint8Array(output.slice(0));new Uint8Array(output).fill(0);
+      console.info('D1_TRACE_PRF_OK');
       const proof=await post(create?'initial/consume':'existing/verify',
         {ceremonyId:begin.ceremonyId,assertion:wire(assertion)});
       const state=create?'initialConsumed':'existingVerified';
@@ -120,11 +125,12 @@ export function createProductNativePrfHost({origin,verifiedSession,bearer,passwo
         Number.isSafeInteger(proof.generation)&&proof.generation>=0&&hex(proof.credentialFingerprint));
       if(!create)require(credential.credentialFingerprint===proof.credentialFingerprint);
       live();
+      console.info('D1_TRACE_NATIVE_VERIFY_OK');
       metadata=Object.freeze({...credential,credentialFingerprint:proof.credentialFingerprint});
       active=Object.freeze({owner:initial.owner,generation:initial.generation,
         credentialFingerprint:proof.credentialFingerprint,prf:local});
       local=null;return active;
-    }catch(_){revoke();throw refuse();}
+    }catch(_){console.info('D1_TRACE_NATIVE_REFUSED');revoke();throw refuse();}
     finally{local?.fill(0);password=null;bearer=null;used=true;busy=false;}
   }
   return Object.freeze({
