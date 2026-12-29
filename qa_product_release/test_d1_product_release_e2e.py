@@ -148,33 +148,6 @@ def _semantics(page):
     placeholder.evaluate("(element) => element.click()")
 
 
-def _field(page,name):
-    field=page.get_by_role("textbox",name=name,exact=True)
-    field.wait_for(timeout=15000)
-    field.click()
-    return field
-
-
-def _fill(page,name,value):
-    _field(page,name)
-    page.keyboard.press("Control+A")
-    page.keyboard.insert_text(value)
-
-
-def _read_focused_value(page,name):
-    _field(page,name)
-    # Read only the visible editing control opened by the normal UI.
-    # Never inspect IndexedDB, a JavaScript lease, browser authenticator keys,
-    # application internals or native credential material.
-    value=page.evaluate("""() => {
-      let e=document.activeElement;
-      while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;
-      return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) ? e.value : null;
-    }""")
-    assert isinstance(value,str) and UUID.fullmatch(value)
-    return value
-
-
 def _choice_chip(page,label):
     # Flutter ChoiceChip exposes button semantics and checked state on Web.
     # Use strict accessible name and roles, not DOM text of a painted label.
@@ -318,10 +291,24 @@ def _create(page,value,unit,expected,description=None,*,label):
             if page.get_by_text(msg,exact=True).is_visible():
                 print(f"D1_RELEASE_JOURNAL_{label}_{operation}_{code}_VISIBLE",flush=True)
         raise
-    lookup=page.get_by_role("textbox",name="Reading ID",exact=True)
-    _journal_stage(label,operation,"RECEIPT_SCROLL",lambda:_scroll_public(page,lookup,1))
-    reading_id=_journal_stage(label,operation,"RECEIPT_ID",
-        lambda:_read_focused_value(page,"Reading ID"))
+    # The normal product UI openly renders the successful receipt only for
+    # the active admitted session. Read only that public accessible label.
+    receipt_pattern=re.compile(r"^Reading receipt: ("+UUID.pattern[1:-1]+r")$")
+    receipt=page.get_by_text(receipt_pattern,exact=True)
+    _journal_stage(label,operation,"RECEIPT_SCROLL",lambda:_scroll_public(page,receipt,1))
+    _journal_stage(label,operation,"RECEIPT_VISIBLE",
+        lambda:receipt.wait_for(timeout=15000))
+    def visible_receipt():
+        assert receipt.count()==1 and receipt.is_visible()
+        # Flutter Web's public semantics label may be text or aria-label.
+        # Both are the same visible, accessible product receipt.
+        label_text=receipt.inner_text().strip()
+        if not label_text:
+            label_text=(receipt.get_attribute("aria-label") or "").strip()
+        match=receipt_pattern.fullmatch(label_text)
+        assert match is not None
+        return match.group(1)
+    reading_id=_journal_stage(label,operation,"RECEIPT_ID",visible_receipt)
     _read(page,reading_id,expected,description,label=label,operation="CREATED_READ")
     return reading_id
 

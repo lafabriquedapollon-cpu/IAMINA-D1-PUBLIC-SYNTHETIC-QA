@@ -85,7 +85,7 @@ jobs:
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
           base64 -d qa/qa_product_release/c4d-source.zip.b64 > "$RUNNER_TEMP/c4d-source.zip"
-          echo "9758e837519728b827ab6f63b47f7a0a6ce5751e44d686a2f136bf9d418d9bd5  $RUNNER_TEMP/c4d-source.zip" | sha256sum -c -
+          echo "cb11d284ced774bbac47420703437c60e25414880d9ffdbd0be286444a76c05d  $RUNNER_TEMP/c4d-source.zip" | sha256sum -c -
           python - <<'PY'
           import zipfile, os, hashlib, pathlib, json
           z=zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'c4d-source.zip')
@@ -106,7 +106,7 @@ jobs:
           print('C4D_OVERLAY_51_HASHES_PASS')
           PY
           mkdir -p source/backend/core/tests/qualification
-          echo '337241e54f385475dbc8161af383d2ce39f8eea538cfd3f2fe3ee9397647d3d3  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
+          echo '7fb62b1a800b21254ea4183bdc55349affc6c3c8b362b768be8fb3bb7b508654  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
           cp qa/qa_product_release/test_d1_product_release_e2e.py source/backend/core/tests/qualification/
           python -c "import ast,pathlib;ast.parse(pathlib.Path('source/backend/core/tests/qualification/test_d1_product_release_e2e.py').read_text())"
           rm -f "$RUNNER_TEMP/c4d-source.zip"
@@ -219,6 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
+          flutter analyze lib/features/journal/d1_product_journal_surface.dart
       - name: Actual release native A B A partial proof
         working-directory: source/backend
         shell: bash
@@ -272,7 +273,7 @@ jobs:
                   or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(GUEST_SIGNIN|INTENT|FIELDS|FILL|SUBMIT|VAULT)_(BEGIN|PASS)',line)
                   or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(HOST_UNAVAILABLE_VISIBLE|IDENTITY_REFUSAL_VISIBLE)',line)
                   or re.fullmatch(r'D1_RELEASE_HTTP_(A|B|RETURN_A)_(LOGIN|LOGOUT|ENROLL_BEGIN|ENROLL_FINISH|INITIAL_BEGIN|INITIAL_FINISH|OPEN_BEGIN|OPEN_FINISH)_[1-5][0-9]{2}',line)
-                  or re.fullmatch(r'D1_RELEASE_JOURNAL_(A|B|RETURN_A)_(CREATE|CREATED_READ|ISOLATION_READ|RETURN_READ|LOCK)_(GLUCOSE_(VISIBLE|FOCUS|ENTER)|UNIT|CONTEXT|MEAL_(VISIBLE|FOCUS|ENTER)|SAVE|SAVED|RECEIPT_ID|ID_(VISIBLE|FOCUS|ENTER)|SUBMIT|MISSING|VALUE|DESCRIPTION|GLUCOSE_SCROLL|ID_SCROLL|READ_SCROLL|MISSING_SCROLL|VALUE_SCROLL|DESCRIPTION_SCROLL|CONTEXT_SCROLL|CONTEXT_CLOSE|MEAL_HIDDEN|SAVE_SCROLL|RECEIPT_SCROLL|BUTTON_SCROLL|BUTTON)_(BEGIN|(PASS|FAIL)_MS_[0-9]{1,9})',line)
+                  or re.fullmatch(r'D1_RELEASE_JOURNAL_(A|B|RETURN_A)_(CREATE|CREATED_READ|ISOLATION_READ|RETURN_READ|LOCK)_(GLUCOSE_(VISIBLE|FOCUS|ENTER)|UNIT|CONTEXT|MEAL_(VISIBLE|FOCUS|ENTER)|SAVE|SAVED|RECEIPT_ID|RECEIPT_VISIBLE|ID_(VISIBLE|FOCUS|ENTER)|SUBMIT|MISSING|VALUE|DESCRIPTION|GLUCOSE_SCROLL|ID_SCROLL|READ_SCROLL|MISSING_SCROLL|VALUE_SCROLL|DESCRIPTION_SCROLL|CONTEXT_SCROLL|CONTEXT_CLOSE|MEAL_HIDDEN|SAVE_SCROLL|RECEIPT_SCROLL|BUTTON_SCROLL|BUTTON)_(BEGIN|(PASS|FAIL)_MS_[0-9]{1,9})',line)
                   or re.fullmatch(r'D1_RELEASE_JOURNAL_(A|B|RETURN_A)_CREATE_(INVALID|DUPLICATE|CONFLICT|VAULT)_VISIBLE',line)):
                   print(line)
                   actual.add(line)
