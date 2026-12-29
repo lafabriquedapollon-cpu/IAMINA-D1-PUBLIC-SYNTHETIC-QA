@@ -11,6 +11,7 @@ import re
 import ssl
 import subprocess
 import threading
+import time
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import urlsplit
@@ -216,27 +217,71 @@ def _login(page,user,initial,label):
     marker("VAULT_PASS")
 
 
-def _read(page,reading_id,expected,description=None):
-    _fill(page,"Reading ID",reading_id)
-    page.get_by_role("button",name="Read",exact=True).click()
+def _journal_stage(label,operation,step,call):
+    # Fixed labels only. No visible values, credentials, URLs, bodies or
+    # arbitrary application content. Timings are monotonic elapsed ms.
+    start=time.monotonic()
+    marker=f"D1_RELEASE_JOURNAL_{label}_{operation}_{step}"
+    print(marker+"_BEGIN",flush=True)
+    try:
+        result=call()
+    except Exception:
+        print(marker+"_FAIL_MS_"+str(int((time.monotonic()-start)*1000)),flush=True)
+        raise
+    print(marker+"_PASS_MS_"+str(int((time.monotonic()-start)*1000)),flush=True)
+    return result
+
+
+def _journal_fill(page,label,operation,step,name,value):
+    field=page.get_by_role("textbox",name=name,exact=True)
+    _journal_stage(label,operation,step+"_VISIBLE",
+        lambda:field.wait_for(timeout=15000))
+    _journal_stage(label,operation,step+"_FOCUS",field.click)
+    def enter():
+        page.keyboard.press("Control+A")
+        page.keyboard.insert_text(value)
+    _journal_stage(label,operation,step+"_ENTER",enter)
+
+
+def _read(page,reading_id,expected,description=None,*,label,operation):
+    _journal_fill(page,label,operation,"ID","Reading ID",reading_id)
+    _journal_stage(label,operation,"SUBMIT",
+        lambda:page.get_by_role("button",name="Read",exact=True).click())
     if expected is None:
-        page.get_by_text("No reading for this identifier.",exact=True).wait_for(timeout=15000)
+        _journal_stage(label,operation,"MISSING",
+            lambda:page.get_by_text("No reading for this identifier.",exact=True).wait_for(timeout=15000))
     else:
-        page.get_by_text(expected,exact=True).wait_for(timeout=15000)
+        _journal_stage(label,operation,"VALUE",
+            lambda:page.get_by_text(expected,exact=True).wait_for(timeout=15000))
         if description is not None:
-            page.get_by_text('Description : '+description,exact=True).wait_for(timeout=15000)
+            _journal_stage(label,operation,"DESCRIPTION",
+                lambda:page.get_by_text('Description : '+description,exact=True).wait_for(timeout=15000))
 
 
-def _create(page,value,unit,expected,description=None):
-    _fill(page,"Glucose reading",value)
-    _choice_chip(page,unit)
+def _create(page,value,unit,expected,description=None,*,label):
+    operation="CREATE"
+    _journal_fill(page,label,operation,"GLUCOSE","Glucose reading",value)
+    _journal_stage(label,operation,"UNIT",lambda:_choice_chip(page,unit))
     if description is not None:
-        page.get_by_text('Optional context',exact=True).click()
-        _fill(page,'Meal description',description)
-    page.get_by_role("button",name="Save reading",exact=True).click()
-    page.get_by_text("Reading saved locally.",exact=True).wait_for(timeout=30000)
-    reading_id=_read_focused_value(page,"Reading ID")
-    _read(page,reading_id,expected,description)
+        _journal_stage(label,operation,"CONTEXT",
+            lambda:page.get_by_text('Optional context',exact=True).click())
+        _journal_fill(page,label,operation,"MEAL","Meal description",description)
+    _journal_stage(label,operation,"SAVE",
+        lambda:page.get_by_role("button",name="Save reading",exact=True).click())
+    try:
+        _journal_stage(label,operation,"SAVED",
+            lambda:page.get_by_text("Reading saved locally.",exact=True).wait_for(timeout=30000))
+    except Exception:
+        for msg,code in (("Check the entered information.","INVALID"),
+                ("Already present; no new write.","DUPLICATE"),
+                ("Conflict: existing reading preserved.","CONFLICT"),
+                ("Verified local vault","VAULT")):
+            if page.get_by_text(msg,exact=True).is_visible():
+                print(f"D1_RELEASE_JOURNAL_{label}_{operation}_{code}_VISIBLE",flush=True)
+        raise
+    reading_id=_journal_stage(label,operation,"RECEIPT_ID",
+        lambda:_read_focused_value(page,"Reading ID"))
+    _read(page,reading_id,expected,description,label=label,operation="CREATED_READ")
     return reading_id
 
 
@@ -332,14 +377,14 @@ def test_actual_product_release_ui(settings):
                             print("D1_RELEASE_"+label+"_NATIVE_VAULT_PASS",flush=True)
                             stage="JOURNAL"
                             if label=="A":
-                                ids["A"]=_create(page,"7.83","mmol/L","7.83 mmol/L","Fictitious breakfast — فطور")
+                                ids["A"]=_create(page,"7.83","mmol/L","7.83 mmol/L","Fictitious breakfast — فطور",label=label)
                             elif label=="B":
-                                _read(page,ids["A"],None)
-                                ids["B"]=_create(page,"142","mg/dL",re.compile(r"^142(?:\.0)? mg/dL$"))
+                                _read(page,ids["A"],None,label=label,operation="ISOLATION_READ")
+                                ids["B"]=_create(page,"142","mg/dL",re.compile(r"^142(?:\.0)? mg/dL$"),label=label)
                                 assert ids["B"]!=ids["A"]
                             else:
-                                _read(page,ids["A"],"7.83 mmol/L","Fictitious breakfast — فطور")
-                                _read(page,ids["B"],None)
+                                _read(page,ids["A"],"7.83 mmol/L","Fictitious breakfast — فطور",label=label,operation="RETURN_READ")
+                                _read(page,ids["B"],None,label=label,operation="ISOLATION_READ")
                             print("D1_RELEASE_"+label+"_JOURNAL_UI_PASS",flush=True)
                             stage="LOCK"
                             _lock(page)
