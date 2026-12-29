@@ -1,0 +1,64 @@
+name: IAMINA product vault setup contract QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-product-vault-setup-contract
+  cancel-in-progress: false
+jobs:
+  source-contract:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - name: Exact candidate and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git hash-object source/frontend/lib/services/app_lock_service.dart)" = c040ba97b4fccce6d462c6d5538249db6311975d
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_setup.dart)" = 8639a16db45c07cbf9873db2e38abcc7131dbe27
+          test "$(git hash-object qa/qa_product_vault/app_lock_service.dart)" = 9da60a9937dd3bd5fd8e56ac31d6226a98aadcbb
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_setup_test.dart)" = 0b356b36b3f32886d54ec6719eee11993da0b5ab
+          test "$(git hash-object qa/qa_product_vault/README.md)" = 3b36189878602d36548c114307faab244040ad21
+          python - <<'PY'
+          import pathlib
+          orig=pathlib.Path('source/frontend/lib/services/app_lock_service.dart').read_text()
+          candidate=pathlib.Path('qa/qa_product_vault/app_lock_service.dart').read_text()
+          getter='  // Read-only setup readiness; never confers admission.\n  bool get isD1PrfMode => _d1PrfAcquirer != null;\n'
+          assert candidate.count(getter)==1 and candidate.replace(getter,'')==orig
+          PY
+          test ! -e source/frontend/lib/services/d1_product_vault_setup.dart
+          test ! -e source/frontend/test/d1_product_vault_setup_test.dart
+          cp qa/qa_product_vault/app_lock_service.dart source/frontend/lib/services/app_lock_service.dart
+          cp qa/qa_product_vault/d1_product_vault_setup.dart source/frontend/lib/services/d1_product_vault_setup.dart
+          cp qa/qa_product_vault/d1_product_vault_setup_test.dart source/frontend/test/d1_product_vault_setup_test.dart
+      - name: Exact Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version --machine > "$RUNNER_TEMP/d1-sdk-version.json"
+          python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert x["frameworkVersion"]=="3.41.7" and x["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7" and x["dartSdkVersion"]=="3.11.5"' "$RUNNER_TEMP/d1-sdk-version.json"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Compile and test orchestration only (no admission)
+        working-directory: source/frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/d1_product_vault_setup_test.dart
+          echo D1_PRODUCT_VAULT_SETUP_CONTROL_FLOW_ONLY_PASS
