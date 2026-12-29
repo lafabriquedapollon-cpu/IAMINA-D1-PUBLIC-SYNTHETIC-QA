@@ -1,0 +1,42 @@
+name: IAMINA product encrypted record storage QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-product-encrypted-record-storage
+  cancel-in-progress: false
+jobs:
+  storage-unit:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify exact product storage source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object qa_product_storage/product_encrypted_store.mjs)" = cfd47ed9fdeced0890ae10504c09cffa7bf3f2f2
+          test "$(git hash-object qa_product_storage/test_product_encrypted_store.mjs)" = 981ad9818363a4f0e36ff6b4cdfc692c3540463f
+          test "$(git hash-object qa_product_storage/run_product_storage.py)" = ed2c20ccc801a98de8b117a3723414af21c067d9
+          test "$(git hash-object qa_product_storage/README.md)" = 0e4c237dd676f55fa266bf6cc476000b1502241b
+          node --check qa_product_storage/product_encrypted_store.mjs
+          node --check qa_product_storage/test_product_encrypted_store.mjs
+          python -B -c 'import ast,pathlib; ast.parse(pathlib.Path("qa_product_storage/run_product_storage.py").read_text())'
+      - name: Exact browser test dependency
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check playwright==1.65.3
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
+          google-chrome --version
+      - name: Real Chrome encrypted storage unit, dummy data only
+        working-directory: qa_product_storage
+        run: |
+          set -euo pipefail
+          python -B run_product_storage.py
