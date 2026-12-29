@@ -1,0 +1,156 @@
+name: IAMINA product vault setup and native status QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-product-vault-setup-contract
+  cancel-in-progress: false
+jobs:
+  source-contract:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - name: Exact candidate and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test "$(git hash-object source/frontend/lib/services/app_lock_service.dart)" = c040ba97b4fccce6d462c6d5538249db6311975d
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_setup.dart)" = 8639a16db45c07cbf9873db2e38abcc7131dbe27
+          test "$(git hash-object qa/qa_product_vault/app_lock_service.dart)" = 9da60a9937dd3bd5fd8e56ac31d6226a98aadcbb
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_setup_test.dart)" = 0b356b36b3f32886d54ec6719eee11993da0b5ab
+          test "$(git hash-object qa/qa_product_vault/README.md)" = 3b36189878602d36548c114307faab244040ad21
+          python - <<'PY'
+          import pathlib
+          orig=pathlib.Path('source/frontend/lib/services/app_lock_service.dart').read_text()
+          candidate=pathlib.Path('qa/qa_product_vault/app_lock_service.dart').read_text()
+          getter='  // Read-only setup readiness; never confers admission.\n  bool get isD1PrfMode => _d1PrfAcquirer != null;\n'
+          assert candidate.count(getter)==1 and candidate.replace(getter,'')==orig
+          PY
+          test ! -e source/frontend/lib/services/d1_product_vault_setup.dart
+          test ! -e source/frontend/test/d1_product_vault_setup_test.dart
+          cp qa/qa_product_vault/app_lock_service.dart source/frontend/lib/services/app_lock_service.dart
+          cp qa/qa_product_vault/d1_product_vault_setup.dart source/frontend/lib/services/d1_product_vault_setup.dart
+          cp qa/qa_product_vault/d1_product_vault_setup_test.dart source/frontend/test/d1_product_vault_setup_test.dart
+      - name: Exact Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version --machine > "$RUNNER_TEMP/d1-sdk-version.json"
+          python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert x["frameworkVersion"]=="3.41.7" and x["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7" and x["dartSdkVersion"]=="3.11.5"' "$RUNNER_TEMP/d1-sdk-version.json"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Compile and test orchestration only (no admission)
+        working-directory: source/frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/d1_product_vault_setup_test.dart
+          echo D1_PRODUCT_VAULT_SETUP_CONTROL_FLOW_ONLY_PASS
+  native-status:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-qa-synthetic-not-for-production
+      DEBUG: 'True'
+      ALLOWED_HOSTS: iamina-web.example.invalid
+      CORS_ALLOWED_ORIGINS: https://iamina-web.example.invalid
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6389/0
+      FIREBASE_CREDENTIALS_PATH: ''
+      ENABLE_FIREBASE_MIGRATION: 'False'
+      GEMINI_API_KEY: ''
+      GOOGLE_API_KEY: ''
+      GROQ_API_KEY: ''
+      OPENAI_API_KEY: ''
+      ANTHROPIC_API_KEY: ''
+      KIMI_API_KEY: ''
+      LLM_PROVIDER: fallback
+      USE_KIMI: 'False'
+      MEDICAL_PILOT_MODE: 'False'
+      LLM_MEDICAL_STREAMING: 'False'
+      NARRATION_PROTECTED_PROVIDER_SHADOW: 'False'
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: 'False'
+      ALLOW_INSULIN_ADVICE: 'False'
+      ALLOW_DIAGNOSIS: 'False'
+      D1_COMMON_QA_RUNNER: '1'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify status service and tests
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test ! -e source/.env && test ! -e source/backend/.env
+          test "$(git hash-object qa/qa_product_vault/d1_product_vault_status.py)" = 8c0cf4b4a329cba3a3b32162897f19c548b16d46
+          test "$(git hash-object qa/qa_product_vault/test_d1_product_vault_status.py)" = d4523e24d1906897ad47b2379bc9f53980e08d82
+          test ! -e source/backend/core/d1_product_vault_status.py
+          test ! -e source/backend/core/tests/test_d1_product_vault_status.py
+          cp qa/qa_product_vault/d1_product_vault_status.py source/backend/core/
+          cp qa/qa_product_vault/test_d1_product_vault_status.py source/backend/core/tests/
+      - name: Native qualification dependencies
+        working-directory: source/backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Real native account setup status (read-only product service)
+        working-directory: source/backend
+        run: |
+          set -euo pipefail
+          python -m pytest -q core/tests/test_d1_product_vault_status.py
+          echo D1_PRODUCT_NATIVE_STATUS_ONLY_PASS
