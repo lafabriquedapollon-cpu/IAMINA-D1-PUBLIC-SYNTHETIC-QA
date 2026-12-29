@@ -1,0 +1,223 @@
+"""D12 prerequisite only: actual D1 QA app-shell N-1/N/rollback.
+No patient, native identity simulation, clinical access or offline authority.
+Real Chrome service worker; browser tab close/reopen, no physical install claim.
+"""
+import hashlib
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import threading
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.parse import urlsplit
+from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
+
+from playwright.sync_api import sync_playwright
+
+ORIGIN="https://iamina-web.example.invalid"
+HOST="iamina-web.example.invalid"
+RELEASES=(("n_minus_1","0.1.1+3"),("n","0.1.1+4"))
+MODULES=("product_runtime_bootstrap.mjs","product_runtime_bridge.mjs","product_native_prf_host.mjs",
+         "product_local_durability.mjs","product_admission_store.mjs","product_key_envelope.mjs",
+         "d1_webauthn_http.mjs")
+
+
+class LocalTLS(ThreadingMixIn,WSGIServer):
+    daemon_threads=True
+
+
+class SecureRequest(WSGIRequestHandler):
+    def get_environ(self):
+        values=super().get_environ();values["HTTPS"]="on";return values
+    def log_message(self,*args): pass
+
+
+def runner_path(name):
+    temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    path=Path(os.environ[name]).resolve(strict=True)
+    assert path.is_relative_to(temp)
+    return path
+
+
+def build_pair():
+    source=Path(os.environ["D1_QA_FRONTEND_ROOT"]).resolve(strict=True)
+    overlays=Path(os.environ["D12_QA_PWA_ROOT"]).resolve(strict=True)
+    pair={}
+    for label,version in RELEASES:
+        release=overlays/label
+        for filename in ("iamina_service_worker.js","flutter_bootstrap.js"):
+            shutil.copyfile(release/filename,source/"web"/filename)
+        shutil.copyfile(release/"pubspec.yaml",source/"pubspec.yaml")
+        subprocess.run(["flutter","pub","get","--enforce-lockfile"],cwd=source,check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        out=Path(os.environ["RUNNER_TEMP"])/("d12-pwa-"+label)
+        assert not out.exists()
+        print("D12_BUILD_"+label.upper()+"_BEGIN",flush=True)
+        subprocess.run(["flutter","build","web","--release","--no-pub",
+            "--no-wasm-dry-run","--no-web-resources-cdn","--base-href=/",
+            "--target=lib/main.dart",f"--output={out}",
+            "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true",
+            "--dart-define=IAMINA_D1_DEV_QA_SIGN_IN=true",
+            "--dart-define=ENABLE_FIREBASE_MIGRATION=false",
+            "--dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true",
+            "--dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false",
+            f"--dart-define=API_BASE_URL={ORIGIN}"],
+            cwd=source,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        files=tuple(sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()))
+        assert all(name in files for name in (*MODULES,"index.html","main.dart.js",
+                                               "manifest.json","iamina_service_worker.js","version.json"))
+        assert f"const IAMINA_CACHE_SCHEMA = '{version}';" in (out/"iamina_service_worker.js").read_text()
+        version_json=json.loads((out/"version.json").read_text())
+        assert str(version_json.get("version"))=="0.1.1" and str(version_json.get("build_number"))==version.split("+")[1]
+        entries=[{"path":name,"bytes":(out/name).stat().st_size,
+                  "sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in files]
+        digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        # Only aggregate and key static hashes, not files or data, are emitted.
+        print(f"D12_BUILD_{label.upper()}_MANIFEST {len(files)} {digest}",flush=True)
+        for name in ("index.html","main.dart.js","manifest.json","iamina_service_worker.js","product_runtime_bridge.mjs"):
+            print(f"D12_BUILD_{label.upper()}_KEY {name} {hashlib.sha256((out/name).read_bytes()).hexdigest()}",flush=True)
+        print("D12_BUILD_"+label.upper()+"_PASS",flush=True)
+        pair[label]=(out,set(files))
+    a=pair["n_minus_1"][0]; b=pair["n"][0]
+    # All authority/runtime source and web module bytes are identical.
+    for name in (*MODULES,"index.html","manifest.json"):
+        assert (a/name).read_bytes()==(b/name).read_bytes()
+    print("D12_PAIR_PRODUCT_ASSETS_IDENTICAL",flush=True)
+    return pair
+
+
+def shell(page,version,offline):
+    page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+    placeholder=page.locator("flt-semantics-placeholder")
+    placeholder.wait_for(state="attached",timeout=30000)
+    placeholder.evaluate("(element) => element.click()")
+    page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
+    assert page.evaluate("navigator.onLine") is (not offline)
+    page.wait_for_function(
+        "(v) => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')===v",
+        arg=version,timeout=60000)
+    evidence=page.evaluate("""async ({version,modules})=>{
+      const name='iamina-app-shell-'+version, keys=await caches.keys();
+      const cache=await caches.open(name);
+      const modulesCached=await Promise.all(modules.map(m=>cache.match(new URL(m,location.origin+'/')).then(Boolean)));
+      const manifest=await fetch('/manifest.json').then(r=>r.json());
+      return {shellKeys:keys.filter(k=>k.startsWith('iamina-app-shell-')).sort(),
+        modulesCached:modulesCached.every(Boolean),display:manifest.display,start:manifest.start_url,
+        icons:Array.isArray(manifest.icons)&&manifest.icons.length>=4};
+    }""",{"version":version,"modules":list(MODULES)})
+    assert evidence["shellKeys"]==["iamina-app-shell-"+version]
+    assert evidence["modulesCached"] and evidence["display"]=="standalone" and evidence["icons"]
+    assert evidence["start"]=="."
+    assert page.get_by_text("Local vault verified.",exact=True).count()==0
+
+
+def open_shell(context,version,offline=False):
+    page=context.new_page()
+    response=page.goto(ORIGIN+"/",wait_until="load",timeout=60000)
+    assert response is not None and response.status==200
+    shell(page,version,offline)
+    return page
+
+
+def wait_waiting(page,version):
+    page.wait_for_function("""async v=>{
+      const r=await navigator.serviceWorker.getRegistration();
+      return !!r?.waiting && new URL(r.waiting.scriptURL).searchParams.get('release')===v;
+    }""",arg=version,timeout=90000)
+
+
+def test_d12_actual_pwa_shell_pair():
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+    assert os.environ.get("GITHUB_REPOSITORY")=="lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA"
+    assert os.environ.get("D1_COMMON_QA_RUNNER")=="1" and os.geteuid()!=0
+    pair=build_pair()
+    current=["n_minus_1"]
+    gate=threading.Lock()
+    def select(name):
+        assert name in pair
+        with gate:current[0]=name
+    from mimetypes import guess_type
+    def app(environ,start_response):
+        if environ["REQUEST_METHOD"] not in ("GET","HEAD"):
+            start_response("405 Method Not Allowed",[("Content-Length","0"),("Cache-Control","no-store")])
+            return [b""]
+        path=environ["PATH_INFO"]
+        if path=="/":path="/index.html"
+        with gate:root,allow=pair[current[0]]
+        if path.removeprefix("/") not in allow:
+            start_response("404 Not Found",[("Content-Length","0"),("Cache-Control","no-store")])
+            return [b""]
+        file=(root/path.removeprefix("/")).resolve(strict=True)
+        assert file.is_relative_to(root) and file.is_file()
+        content=file.read_bytes()
+        typ={".mjs":"text/javascript",".js":"text/javascript",".wasm":"application/wasm"}.get(file.suffix) or guess_type(file.name)[0] or "application/octet-stream"
+        start_response("200 OK",[("Content-Type",typ),("Content-Length",str(len(content))),
+            ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
+        return [content if environ["REQUEST_METHOD"]=="GET" else b""]
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(runner_path("D1_QA_TLS_CERT"),runner_path("D1_QA_TLS_KEY"))
+    server=make_server("127.0.0.1",8443,app,server_class=LocalTLS,handler_class=SecureRequest)
+    server.socket=tls.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    print("D12_PWA_SERVER_PASS",flush=True)
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
+            try:
+                context=browser.new_context(ignore_https_errors=False,service_workers="allow",locale="en-US")
+                outside=[];api=[]
+                def observe(request):
+                    u=urlsplit(request.url)
+                    if u.scheme in ("https","http") and (u.scheme,u.netloc)!=("https",HOST):outside.append(True)
+                    if u.netloc==HOST and u.path.startswith("/api/"):api.append(True)
+                context.on("request",observe)
+                def guard(route):
+                    u=urlsplit(route.request.url)
+                    if (u.scheme,u.netloc)==("https",HOST):route.continue_()
+                    else:route.abort()
+                context.route("**/*",guard)
+                try:
+                    page=open_shell(context,"0.1.1+3")
+                    print("D12_PWA_BASELINE_SHELL_ACTIVE",flush=True)
+                    context.set_offline(True)
+                    page.close();page=open_shell(context,"0.1.1+3",True)
+                    print("D12_PWA_BASELINE_OFFLINE_TAB_REOPEN",flush=True)
+                    # Actual existing guest locale controls (not clinical data).
+                    page.get_by_text("Profile",exact=True).click()
+                    page.get_by_text("Français",exact=True).click()
+                    page.get_by_text("Langue de l’interface",exact=True).wait_for(timeout=10000)
+                    page.get_by_text("العربية",exact=True).click()
+                    page.get_by_text("لغة الواجهة",exact=True).wait_for(timeout=10000)
+                    page.get_by_text("English",exact=True).click()
+                    print("D12_PWA_GUEST_FR_AR_OFFLINE",flush=True)
+                    context.set_offline(False);select("n")
+                    response=page.reload(wait_until="load",timeout=60000)
+                    assert response and response.status==200
+                    wait_waiting(page,"0.1.1+4")
+                    print("D12_PWA_SUCCESSOR_WAITING",flush=True)
+                    page.close();page=open_shell(context,"0.1.1+4")
+                    print("D12_PWA_SUCCESSOR_ACTIVE",flush=True)
+                    context.set_offline(True)
+                    page.close();page=open_shell(context,"0.1.1+4",True)
+                    print("D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",flush=True)
+                    context.set_offline(False);select("n_minus_1")
+                    response=page.reload(wait_until="load",timeout=60000)
+                    assert response and response.status==200
+                    wait_waiting(page,"0.1.1+3")
+                    print("D12_PWA_ROLLBACK_WAITING",flush=True)
+                    page.close();page=open_shell(context,"0.1.1+3")
+                    print("D12_PWA_ROLLBACK_ACTIVE",flush=True)
+                    context.set_offline(True)
+                    page.close();page=open_shell(context,"0.1.1+3",True)
+                    print("D12_PWA_ROLLBACK_OFFLINE_TAB_REOPEN",flush=True)
+                    assert not outside and not api
+                    print("D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS",flush=True)
+                    page.close()
+                finally:context.close()
+            finally:browser.close()
+    finally:
+        server.shutdown();thread.join(timeout=5);server.server_close()
+    print("D12_PWA_SHELL_PAIR_PASS",flush=True)
+    print("D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED",flush=True)
