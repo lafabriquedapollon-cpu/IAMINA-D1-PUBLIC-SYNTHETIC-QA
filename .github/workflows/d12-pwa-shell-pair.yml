@@ -57,15 +57,15 @@ jobs:
           test "$(git hash-object qa/qa_product_runtime/d1_product_runtime_web.dart)" = 594440579b414b16070643384b7953615405e06f
           test "$(git hash-object qa/qa_product_vault/app_lock_service.dart)" = 9da60a9937dd3bd5fd8e56ac31d6226a98aadcbb
           test "$(git hash-object qa/qa_d12_pwa/n_minus_1/iamina_service_worker.js)" = f5f953fe53404f41fa68007453c886c295710bb0
-          test "$(git hash-object qa/qa_d12_pwa/n_minus_1/flutter_bootstrap.js)" = e3732d716d8f12ecd8f23a295eaae905cc8b316c
+          test "$(git hash-object qa/qa_d12_pwa/n_minus_1/flutter_bootstrap.js)" = 6bdb1725b0f1147c80470594fa52ef72bc589967
           test "$(git hash-object qa/qa_d12_pwa/n_minus_1/pubspec.yaml)" = 8d4dd9a48a987e8d81014c21ccada5eaf121abdc
           test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 9364821724fe268499c8e1558930bc088385e833
-          test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 224bc644a795ceb6657c9bfab89502b46adb9b5d
+          test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 6bdb1725b0f1147c80470594fa52ef72bc589967
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
           test "$(git hash-object qa/qa_d12_pwa/restore/iamina_service_worker.js)" = b648fa0aeea203d2cb92d0190c922970348791ef
-          test "$(git hash-object qa/qa_d12_pwa/restore/flutter_bootstrap.js)" = 2a47ee80772260b9543a34ba4ac3406550326807
+          test "$(git hash-object qa/qa_d12_pwa/restore/flutter_bootstrap.js)" = 6bdb1725b0f1147c80470594fa52ef72bc589967
           test "$(git hash-object qa/qa_d12_pwa/restore/pubspec.yaml)" = 01c8cd4cee53b0facc315d3f9dc4f378bb774dc9
-          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 71666bfea4cf9a28767bdada7f3d8b172f0d9e19
+          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 6ffbd029daa3b806b12987a1c26dfe437a51c0eb
           cp qa/qa_product_initial/main.dart source/frontend/lib/main.dart
           cp qa/qa_product_initial/d2_guest_entry.dart source/frontend/lib/features/navigation/
           cp qa/qa_product_initial/d1_dev_qa_signin.dart source/frontend/lib/services/
@@ -213,11 +213,11 @@ jobs:
           python "$GITHUB_WORKSPACE/qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py" > "$tls/test.log" 2>&1 || result=$?
           python - "$tls/test.log" "$result" <<'PY'
           import pathlib,re,sys
-          required={"D12_BUILD_N_MINUS_1_BEGIN","D12_BUILD_N_MINUS_1_PASS","D12_BUILD_N_BEGIN","D12_BUILD_N_PASS","D12_BUILD_RESTORE_BEGIN","D12_BUILD_RESTORE_PASS","D12_RESTORE_FRESH_ENVELOPE_ONLY",
+          required={"D12_BUILD_N_MINUS_1_BEGIN","D12_BUILD_N_MINUS_1_PASS","D12_BUILD_N_BEGIN","D12_BUILD_N_PASS","D12_BUILD_RESTORE_BEGIN","D12_BUILD_RESTORE_PASS","D12_RESTORE_FRESH_ENVELOPE_ONLY","D12_STABLE_BOOTSTRAP_IDENTICAL",
             "D12_PAIR_PRODUCT_ASSETS_IDENTICAL","D12_PWA_SERVER_PASS",
             "D12_PWA_BASELINE_SHELL_ACTIVE","D12_PWA_BASELINE_OFFLINE_TAB_REOPEN","D12_PWA_GUEST_FR_AR_OFFLINE_NOT_QUALIFIED",
-            "D12_PWA_SUCCESSOR_WAITING","D12_PWA_SUCCESSOR_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_SUCCESSOR_ACTIVE","D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",
-            "D12_PWA_RESTORE_WAITING","D12_RESTORE_ACTIVE_CODE_AND_CACHE_ZERO_CLIENTS","D12_PWA_RESTORE_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_RESTORE_ACTIVE","D12_PWA_RESTORE_OFFLINE_TAB_REOPEN",
+            "D12_PWA_SUCCESSOR_WAITING","D12_STABLE_WAITING_CODE_SUCCESSOR","D12_STABLE_ACTIVE_CODE_SUCCESSOR","D12_PWA_SUCCESSOR_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_SUCCESSOR_ACTIVE","D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",
+            "D12_PWA_RESTORE_WAITING","D12_STABLE_WAITING_CODE_RESTORE","D12_STABLE_ACTIVE_CODE_RESTORE","D12_RESTORE_CONTROLLED_STABLE_URL","D12_RESTORE_ACTIVE_CODE_AND_CACHE_ZERO_CLIENTS","D12_PWA_RESTORE_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_RESTORE_ACTIVE","D12_PWA_RESTORE_OFFLINE_TAB_REOPEN",
             "D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS","D12_PWA_SHELL_VERSIONED_RESTORATION_PASS",
             "D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED"}
           actual=set()
@@ -225,7 +225,7 @@ jobs:
               line=line.strip()
               if line in required or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N|RESTORE)_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N|RESTORE)_KEY (index.html|main.dart.js|manifest.json|iamina_service_worker.js|product_runtime_bridge.mjs) [0-9a-f]{64}",line) or re.fullmatch(r"D12_RESTORE_BASELINE_PAYLOAD_EXACT [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_RESTORE_CONTROLLED_OFFLINE_BYTES_EXACT [0-9a-f]{64}",line) or re.fullmatch(r"D12_RESTORE_(ACTIVE|CONTROLLED)_URL_(BASELINE|SUCCESSOR|RESTORE|NONE|OTHER)",line) or re.fullmatch(r"D12_PWA_FAILED (AssertionError|TimeoutError|CalledProcessError|Error|OSError|RuntimeError|ValueError|OTHER)",line):
                   print(line);actual.add(line)
-              elif re.fullmatch(r"D12_(STATIC_BUILD_PATH|STATIC_REQUEST_FAILED|STARTUP_CACHE_MISSING) /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_GUEST_NAV_COUNT (EN|FR|AR)_(BUTTON|TAB|LINK|RADIO|ARIA|TEXT) [0-9]+",line) or re.fullmatch(r"D12_SW_SCOPE_STATE (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) [01] [0-9]+",line) or re.fullmatch(r"D12_SW_CODE_STATE (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) [01] [01]",line):
+              elif re.fullmatch(r"D12_(STATIC_BUILD_PATH|STATIC_REQUEST_FAILED|STARTUP_CACHE_MISSING) /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_GUEST_NAV_COUNT (EN|FR|AR)_(BUTTON|TAB|LINK|RADIO|ARIA|TEXT) [0-9]+",line) or re.fullmatch(r"D12_SW_SCOPE_STATE (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) [01] [0-9]+",line) or re.fullmatch(r"D12_SW_CODE_STATE (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) [01] [01]",line) or re.fullmatch(r"D12_STABLE_SW_STATE (BASELINE|SUCCESSOR|RESTORE|OTHER) [01] [01] [01] [0-9]+ [01]",line):
                   print(line)
 
           if sys.argv[2]=="0" and (not required.issubset(actual) or not any(re.fullmatch(r"D12_RESTORE_BASELINE_PAYLOAD_EXACT [0-9]+ [0-9a-f]{64}",x) for x in actual) or not any(re.fullmatch(r"D12_RESTORE_CONTROLLED_OFFLINE_BYTES_EXACT [0-9a-f]{64}",x) for x in actual)):
