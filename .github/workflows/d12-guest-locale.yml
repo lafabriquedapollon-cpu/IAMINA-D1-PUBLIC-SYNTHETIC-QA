@@ -65,7 +65,7 @@ jobs:
           test "$(git hash-object qa/qa_d12_pwa/restore/iamina_service_worker.js)" = b648fa0aeea203d2cb92d0190c922970348791ef
           test "$(git hash-object qa/qa_d12_pwa/restore/flutter_bootstrap.js)" = 6bdb1725b0f1147c80470594fa52ef72bc589967
           test "$(git hash-object qa/qa_d12_pwa/restore/pubspec.yaml)" = 01c8cd4cee53b0facc315d3f9dc4f378bb774dc9
-          test "$(git hash-object qa/qa_d12_pwa/test_d12_guest_locale.py)" = 9b0215579b18076b409dff35ac5d44e2fc945887
+          test "$(git hash-object qa/qa_d12_pwa/test_d12_guest_locale.py)" = 51b563375e00fdebe282346d818409708d44e350
           cp qa/qa_product_initial/main.dart source/frontend/lib/main.dart
           cp qa/qa_product_initial/d2_guest_entry.dart source/frontend/lib/features/navigation/
           cp qa/qa_product_initial/d1_dev_qa_signin.dart source/frontend/lib/services/
@@ -222,7 +222,7 @@ jobs:
               line=line.strip()
               if line in required or re.fullmatch(r"D12_BUILD_N_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_BUILD_N_KEY (index.html|main.dart.js|manifest.json|iamina_service_worker.js|product_runtime_bridge.mjs) [0-9a-f]{64}",line) or re.fullmatch(r"D12_PWA_FAILED (AssertionError|TimeoutError|CalledProcessError|Error|OSError|RuntimeError|ValueError|OTHER)",line):
                   print(line);actual.add(line)
-              elif re.fullmatch(r"D12_STATIC_REQUEST_FAILED /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_LOCALE_OBSERVED (PROFILE_EN|PROFILE_FR|PROFILE_AR|FR|AR|EN|HEADING_EN|HEADING_FR|HEADING_AR) [0-9]+",line):
+              elif re.fullmatch(r"D12_STATIC_REQUEST_FAILED /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_LOCALE_OBSERVED (PROFILE_EN|PROFILE_FR|PROFILE_AR|PROFILE_ACTION_EN|FR|AR|EN|HEADING_EN|HEADING_FR|HEADING_AR) [0-9]+",line) or re.fullmatch(r"D12_LOCALE_PROFILE_ACTION_(PRESENT|NOT_VISIBLE)",line):
                   print(line)
           if sys.argv[2]=="0" and not required.issubset(actual):
               raise SystemExit("D12_LOCALE_MARKER_MISSING")
