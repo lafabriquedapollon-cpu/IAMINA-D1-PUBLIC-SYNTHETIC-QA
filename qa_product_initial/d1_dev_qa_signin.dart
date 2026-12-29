@@ -80,6 +80,7 @@ Future<bool> d1DevQaAuthenticate(String email,String password,bool register) asy
       auth.verifiedNativeAdmissionGeneration==generation && generation!=null &&
       AuthService.authEpoch==epoch && auth.isRemoteCredentialVerified;
     if (!current() || bearer==null || generation==null) return false;
+    print('D1_TRACE_AUTH_OK');
     final publicCredential=(await _prepare(expected.toJS,epoch.toJS,generation.toJS,
       bearer.toJS,password.toJS,(() => current().toJS).toJS).toDart).toDart;
     if (!current() || publicCredential.isEmpty) return false;
@@ -89,12 +90,15 @@ Future<bool> d1DevQaAuthenticate(String email,String password,bool register) asy
     storage.values['iamina_d1_prf_credential_candidate_v1']=publicCredential;
     runtime=D1ProductWebRuntime(auth,storage:storage);
     await runtime.open();
+    print('D1_TRACE_RUNTIME_OPEN');
     if (!current() || !runtime.isOpen || !(await _readLocalProof().toDart).toDart) return false;
+    print('D1_TRACE_RUNTIME_READ');
     _active=_ActiveDevSession(auth,storage,runtime,expected);
     keep=true;
     print(expected==900001 ? 'D1_DEV_PRODUCT_A_LOCAL_READ_PASS' : 'D1_DEV_PRODUCT_B_LOCAL_READ_PASS');
     return true;
   } catch (_) {
+    print('D1_TRACE_DART_REFUSED');
     return false;
   } finally {
     _busy=false;
