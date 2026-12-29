@@ -62,7 +62,7 @@ jobs:
           test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 9364821724fe268499c8e1558930bc088385e833
           test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 224bc644a795ceb6657c9bfab89502b46adb9b5d
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
-          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 983ae9091f1c8edc519cc160aa00c08f0d821b67
+          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 771bea76effd210be820c326c29c9b8b2d189725
           cp qa/qa_product_initial/main.dart source/frontend/lib/main.dart
           cp qa/qa_product_initial/d2_guest_entry.dart source/frontend/lib/features/navigation/
           cp qa/qa_product_initial/d1_dev_qa_signin.dart source/frontend/lib/services/
@@ -213,8 +213,8 @@ jobs:
           required={"D12_BUILD_N_MINUS_1_BEGIN","D12_BUILD_N_MINUS_1_PASS","D12_BUILD_N_BEGIN","D12_BUILD_N_PASS",
             "D12_PAIR_PRODUCT_ASSETS_IDENTICAL","D12_PWA_SERVER_PASS",
             "D12_PWA_BASELINE_SHELL_ACTIVE","D12_PWA_BASELINE_OFFLINE_TAB_REOPEN","D12_PWA_GUEST_FR_AR_OFFLINE_NOT_QUALIFIED",
-            "D12_PWA_SUCCESSOR_WAITING","D12_PWA_SUCCESSOR_ACTIVE","D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",
-            "D12_PWA_ROLLBACK_WAITING","D12_PWA_ROLLBACK_ACTIVE","D12_PWA_ROLLBACK_OFFLINE_TAB_REOPEN",
+            "D12_PWA_SUCCESSOR_WAITING","D12_PWA_SUCCESSOR_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_SUCCESSOR_ACTIVE","D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",
+            "D12_PWA_ROLLBACK_WAITING","D12_PWA_ROLLBACK_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_ROLLBACK_ACTIVE","D12_PWA_ROLLBACK_OFFLINE_TAB_REOPEN",
             "D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS","D12_PWA_SHELL_CORE_PAIR_PASS",
             "D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED"}
           actual=set()
