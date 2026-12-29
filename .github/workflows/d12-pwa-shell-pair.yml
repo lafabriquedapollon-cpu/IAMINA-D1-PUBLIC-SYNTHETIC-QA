@@ -239,7 +239,8 @@ jobs:
           lines=pathlib.Path("/proc/"+sys.argv[1]+"/status").read_text().splitlines()
           uid=next(x.split()[1:] for x in lines if x.startswith("Uid:"))
           caps=next(x.split()[1:] for x in lines if x.startswith("CapEff:"))
-          assert all(int(x)>0 for x in uid) and int(caps,16)==0
+          assert len(uid)==4 and len(caps)==1
+          assert all(int(x)>0 for x in uid) and int(caps[0],16)==0
           print("D12_TLS_RELAY_UNPRIVILEGED_PASS")
           PY
           echo D12_PWA_PREREQUISITES_ONLY_NOT_G0
