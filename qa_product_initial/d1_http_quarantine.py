@@ -33,6 +33,7 @@ _WEBAUTHN = frozenset({
 })
 
 _PRODUCT_INITIAL = frozenset({
+    ("POST", "/api/v1/d1/product/initial/prepare"),
     ("POST", "/api/v1/d1/product/initial/begin"),
     ("POST", "/api/v1/d1/product/initial/consume"),
 })
