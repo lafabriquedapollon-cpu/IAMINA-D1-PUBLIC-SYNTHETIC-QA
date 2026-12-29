@@ -109,3 +109,54 @@ def consume_initial(native_token, ceremony_id, assertion, *, origin):
             origin, verified_ceremony, fingerprint)
     return _finish(native_token, ceremony_id, origin, _PURPOSE, None, assertion,
                    after_verified=consume)
+
+
+_UNLOCK = "unlock"
+
+
+@dataclass(frozen=True, slots=True)
+class ExistingVerification:
+    state: str
+    owner: int
+    profile: int
+    generation: int
+    origin: str
+    ceremony_id: str
+    credential_fingerprint: str
+
+
+def _existing_locked(user, profile, origin, credential):
+    _require(_product_initial_enabled() and _current(credential, profile, origin))
+    _require_fences()
+    birth = D1AccountBirth.objects.select_for_update().filter(owner_id=user.pk).first()
+    row = D1ProductInitialConsumption.objects.select_for_update().filter(owner_id=user.pk).first()
+    _require(birth is not None and row is not None
+             and birth.provision_started and not birth.held
+             and birth.profile_anchor == profile.pk and birth.origin == origin
+             and row.profile_anchor == profile.pk and row.origin == origin
+             and row.birth_nonce == birth.birth_nonce
+             and row.credential_digest == _credential_digest(credential)
+             and not D1VaultInventory.objects.filter(owner_id=user.pk).exists()
+             and not D1ProvisionOperation.objects.filter(owner_id=user.pk).exists())
+    return row
+
+
+def begin_existing(native_token, password, *, origin):
+    """Ordinary existing-only native challenge. No creation."""
+    _require(_product_initial_enabled())
+    def guard(user, profile, digest, credential):
+        _existing_locked(user, profile, origin, credential)
+    return _begin(native_token, password, origin, _UNLOCK, guard=guard)
+
+
+def verify_existing(native_token, ceremony_id, assertion, *, origin):
+    """Verify same native identity and registered key against consumed setup.
+    Missing local storage must still refuse on-device; this cannot create it."""
+    _require(_product_initial_enabled())
+    def verified(user, profile, digest, credential, verified_ceremony):
+        row = _existing_locked(user, profile, origin, credential)
+        return ExistingVerification(
+            "existing_verified", user.pk, profile.pk, profile.auth_token_version,
+            origin, verified_ceremony, row.credential_digest)
+    return _finish(native_token, ceremony_id, origin, _UNLOCK, None, assertion,
+                   after_verified=verified)
