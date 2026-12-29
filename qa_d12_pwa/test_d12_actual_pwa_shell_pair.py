@@ -221,3 +221,14 @@ def test_d12_actual_pwa_shell_pair():
         server.shutdown();thread.join(timeout=5);server.server_close()
     print("D12_PWA_SHELL_PAIR_PASS",flush=True)
     print("D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED",flush=True)
+
+
+if __name__=="__main__":
+    try:
+        test_d12_actual_pwa_shell_pair()
+    except Exception as exc:
+        kind=type(exc).__name__
+        if kind not in {"AssertionError","TimeoutError","CalledProcessError","Error","OSError","RuntimeError","ValueError"}:
+            kind="OTHER"
+        print("D12_PWA_FAILED "+kind,flush=True)
+        raise SystemExit(1) from None
