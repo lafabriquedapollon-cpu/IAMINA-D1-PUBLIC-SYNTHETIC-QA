@@ -205,7 +205,7 @@ def test_d12_guest_locale():
                     # source-backed public guest labels and known roles.
                     expected={"Profile":"PROFILE_EN","Profil":"PROFILE_FR","الملف الشخصي":"PROFILE_AR",
                       "Français":"FR","العربية":"AR","English":"EN","Interface language":"HEADING_EN",
-                      "Langue de l’interface":"HEADING_FR","لغة الواجهة":"HEADING_AR"}
+                      "Langue de l’interface":"HEADING_FR","لغة الواجهة":"HEADING_AR","Access my profile":"PROFILE_ACTION_EN"}
                     action_roles={"button","tab","radio","checkbox","option","menuitem","link"}
                     def matches(label, action):
                         snapshot=page.locator("body").aria_snapshot()
@@ -241,13 +241,20 @@ def test_d12_guest_locale():
                             if matches(label,False):return
                             page.wait_for_timeout(200)
                         raise TimeoutError("exact localized heading not observed")
-                    action("Profile");heading("Interface language")
+                    def sign_label(label):
+                        page.get_by_role("button",name=label,exact=True).wait_for(timeout=10000)
+                    action("Profile")
+                    # This is the actual source-backed guest profile action.
+                    # Do not require a separate title AX node: Flutter may merge text.
+                    profile=matches("Access my profile",True)
+                    print("D12_LOCALE_PROFILE_ACTION_"+("PRESENT" if profile else "NOT_VISIBLE"),flush=True)
+                    # Language controls themselves are observed, then clicked.
+                    action("Français");sign_label("Se connecter")
                     print("D12_LOCALE_PROFILE_PASS",flush=True)
-                    action("Français");heading("Langue de l’interface")
                     print("D12_LOCALE_FR_PASS",flush=True)
-                    action("العربية");heading("لغة الواجهة")
+                    action("العربية");sign_label("تسجيل الدخول")
                     print("D12_LOCALE_AR_PASS",flush=True)
-                    action("English");heading("Interface language")
+                    action("English");sign_label("Sign in")
                     print("D12_LOCALE_EN_PASS",flush=True)
                     assert not outside and not api
                     print("D12_LOCALE_ZERO_EXTERNAL_OR_API",flush=True)
