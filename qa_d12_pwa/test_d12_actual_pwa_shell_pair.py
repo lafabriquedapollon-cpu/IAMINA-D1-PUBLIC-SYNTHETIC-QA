@@ -100,9 +100,11 @@ def shell(page,version,offline):
         arg=version,timeout=60000)
     evidence=page.evaluate("""async ({version,modules})=>{
       const name='iamina-app-shell-'+version, keys=await caches.keys();
+      if(!keys.includes(name))return {shellKeys:keys.filter(k=>k.startsWith('iamina-app-shell-')),modulesCached:false};
       const cache=await caches.open(name);
       const modulesCached=await Promise.all(modules.map(m=>cache.match(new URL(m,location.origin+'/')).then(Boolean)));
-      const manifest=await fetch('/manifest.json').then(r=>r.json());
+      const cachedManifest=await cache.match(new URL('/manifest.json',location.origin));
+      const manifest=cachedManifest?await cachedManifest.json():{};
       return {shellKeys:keys.filter(k=>k.startsWith('iamina-app-shell-')).sort(),
         modulesCached:modulesCached.every(Boolean),display:manifest.display,start:manifest.start_url,
         icons:Array.isArray(manifest.icons)&&manifest.icons.length>=4};
