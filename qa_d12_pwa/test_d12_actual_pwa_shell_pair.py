@@ -5,6 +5,7 @@ Real Chrome service worker; browser tab close/reopen, no physical install claim.
 import hashlib
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -78,6 +79,10 @@ def build_pair():
         print(f"D12_BUILD_{label.upper()}_MANIFEST {len(files)} {digest}",flush=True)
         for name in ("index.html","main.dart.js","manifest.json","iamina_service_worker.js","product_runtime_bridge.mjs"):
             print(f"D12_BUILD_{label.upper()}_KEY {name} {hashlib.sha256((out/name).read_bytes()).hexdigest()}",flush=True)
+        if label=="n_minus_1":
+            for name in files:
+                if re.fullmatch(r"[A-Za-z0-9_./-]+",name):
+                    print("D12_STATIC_BUILD_PATH /"+name,flush=True)
         print("D12_BUILD_"+label.upper()+"_PASS",flush=True)
         pair[label]=(out,set(files))
     a=pair["n_minus_1"][0]; b=pair["n"][0]
@@ -89,15 +94,20 @@ def build_pair():
 
 
 def shell(page,version,offline):
+    print("D12_OPEN_VIEW_BEGIN",flush=True)
     page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+    print("D12_OPEN_VIEW_PASS",flush=True)
     placeholder=page.locator("flt-semantics-placeholder")
     placeholder.wait_for(state="attached",timeout=30000)
     placeholder.evaluate("(element) => element.click()")
     page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
+    print("D12_OPEN_UI_PASS",flush=True)
     assert page.evaluate("navigator.onLine") is (not offline)
+    print("D12_OPEN_CONTROLLER_BEGIN",flush=True)
     page.wait_for_function(
         "(v) => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')===v",
         arg=version,timeout=60000)
+    print("D12_OPEN_CONTROLLER_PASS",flush=True)
     evidence=page.evaluate("""async ({version,modules})=>{
       const name='iamina-app-shell-'+version, keys=await caches.keys();
       if(!keys.includes(name))return {shellKeys:keys.filter(k=>k.startsWith('iamina-app-shell-')),modulesCached:false};
@@ -113,12 +123,15 @@ def shell(page,version,offline):
     assert evidence["modulesCached"] and evidence["display"]=="standalone" and evidence["icons"]
     assert evidence["start"]=="."
     assert page.get_by_text("Local vault verified.",exact=True).count()==0
+    print("D12_OPEN_CACHE_PASS",flush=True)
 
 
 def open_shell(context,version,offline=False):
     page=context.new_page()
+    print("D12_OPEN_DOCUMENT_BEGIN",flush=True)
     response=page.goto(ORIGIN+"/",wait_until="load",timeout=60000)
     assert response is not None and response.status==200
+    print("D12_OPEN_DOCUMENT_PASS",flush=True)
     shell(page,version,offline)
     return page
 
@@ -169,12 +182,22 @@ def test_d12_actual_pwa_shell_pair():
             browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
             try:
                 context=browser.new_context(ignore_https_errors=False,service_workers="allow",locale="en-US")
-                outside=[];api=[]
+                outside=[];api=[];footprint=set();capture_initial=True
+                known_paths={"/"+x for _,files in pair.values() for x in files}|{"/"}
                 def observe(request):
                     u=urlsplit(request.url)
                     if u.scheme in ("https","http") and (u.scheme,u.netloc)!=("https",HOST):outside.append(True)
                     if u.netloc==HOST and u.path.startswith("/api/"):api.append(True)
                 context.on("request",observe)
+                def on_response(response):
+                    u=urlsplit(response.url)
+                    if capture_initial and (u.scheme,u.netloc)==("https",HOST) and u.path in known_paths and response.request.method=="GET" and response.status==200:
+                        footprint.add(u.path)
+                def on_failed(request):
+                    u=urlsplit(request.url)
+                    if (u.scheme,u.netloc)==("https",HOST) and u.path in known_paths and re.fullmatch(r"/[A-Za-z0-9_./-]*",u.path):
+                        print("D12_STATIC_REQUEST_FAILED "+u.path,flush=True)
+                context.on("response",on_response);context.on("requestfailed",on_failed)
                 def guard(route):
                     u=urlsplit(route.request.url)
                     if (u.scheme,u.netloc)==("https",HOST):route.continue_()
@@ -183,6 +206,17 @@ def test_d12_actual_pwa_shell_pair():
                 try:
                     page=open_shell(context,"0.1.1+3")
                     print("D12_PWA_BASELINE_SHELL_ACTIVE",flush=True)
+                    capture_initial=False
+                    missing=page.evaluate("""async paths=>{
+                      const name='iamina-app-shell-0.1.1+3';
+                      if(!(await caches.keys()).includes(name))return paths;
+                      const cache=await caches.open(name),out=[];
+                      for(const path of paths)if(!await cache.match(new URL(path,location.origin)))out.push(path);
+                      return out;
+                    }""",sorted(footprint))
+                    for path in missing:
+                        if path in known_paths and re.fullmatch(r"/[A-Za-z0-9_./-]*",path):
+                            print("D12_STARTUP_CACHE_MISSING "+path,flush=True)
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+3",True)
                     print("D12_PWA_BASELINE_OFFLINE_TAB_REOPEN",flush=True)
