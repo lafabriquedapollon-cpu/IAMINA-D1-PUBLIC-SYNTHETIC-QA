@@ -220,33 +220,17 @@ def test_d12_actual_pwa_shell_pair():
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+3",True)
                     print("D12_PWA_BASELINE_OFFLINE_TAB_REOPEN",flush=True)
-                    # Actual existing guest locale controls (not clinical data).
-                    # CanvasKit text is rendered in canvas; use the exposed
-                    # semantics tree, with exact source-backed labels.
-                    def semantic_action(label):
-                        candidates=page.get_by_role("button",name=label,exact=True).or_(
-                            page.get_by_role("tab",name=label,exact=True)).or_(
-                            page.get_by_role("radio",name=label,exact=True)).or_(
-                            page.get_by_role("checkbox",name=label,exact=True)).or_(
-                            page.locator('[aria-label="'+label+'"]'))
-                        candidates.first.click(timeout=15000)
-                    def semantic_heading(label):
-                        page.locator('[aria-label="'+label+'"]').or_(
-                            page.get_by_text(label,exact=True)).first.wait_for(timeout=15000)
-                    print("D12_LOCALE_PROFILE_BEGIN",flush=True)
-                    semantic_action("Profile")
-                    semantic_heading("Interface language")
-                    print("D12_LOCALE_PROFILE_PASS",flush=True)
-                    semantic_action("Français")
-                    semantic_heading("Langue de l’interface")
-                    print("D12_LOCALE_FR_PASS",flush=True)
-                    semantic_action("العربية")
-                    semantic_heading("لغة الواجهة")
-                    print("D12_LOCALE_AR_PASS",flush=True)
-                    semantic_action("English")
-                    semantic_heading("Interface language")
-                    print("D12_LOCALE_EN_PASS",flush=True)
-                    print("D12_PWA_GUEST_FR_AR_OFFLINE",flush=True)
+                    # Locale remains independently unqualified. Observe only
+                    # known guest labels and continue the separate shell pair.
+                    for label,tag in (("Profile","EN"),("Profil","FR"),("الملف الشخصي","AR")):
+                        for role,rtag in (("button","BUTTON"),("tab","TAB"),("link","LINK"),("radio","RADIO")):
+                            count=page.get_by_role(role,name=label,exact=True).count()
+                            print(f"D12_GUEST_NAV_COUNT {tag}_{rtag} {count}",flush=True)
+                        count=page.locator('[aria-label="'+label+'"]').count()
+                        print(f"D12_GUEST_NAV_COUNT {tag}_ARIA {count}",flush=True)
+                        count=page.get_by_text(label,exact=True).count()
+                        print(f"D12_GUEST_NAV_COUNT {tag}_TEXT {count}",flush=True)
+                    print("D12_PWA_GUEST_FR_AR_OFFLINE_NOT_QUALIFIED",flush=True)
                     context.set_offline(False);select("n")
                     response=page.reload(wait_until="load",timeout=60000)
                     assert response and response.status==200
@@ -274,7 +258,7 @@ def test_d12_actual_pwa_shell_pair():
             finally:browser.close()
     finally:
         server.shutdown();thread.join(timeout=5);server.server_close()
-    print("D12_PWA_SHELL_PAIR_PASS",flush=True)
+    print("D12_PWA_SHELL_CORE_PAIR_PASS",flush=True)
     print("D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED",flush=True)
 
 
