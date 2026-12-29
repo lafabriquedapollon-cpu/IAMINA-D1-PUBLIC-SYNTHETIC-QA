@@ -106,7 +106,7 @@ jobs:
           print('C4D_OVERLAY_51_HASHES_PASS')
           PY
           mkdir -p source/backend/core/tests/qualification
-          echo 'd685db1a845edc1c0991f8cfae5ccec8aa92d02a9531238857a14877c0261f8c  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
+          echo 'd2de3481a94158a71d0accb8ef7ea38d0f2cebf6f7f154078c8c36e524ba0341  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
           cp qa/qa_product_release/test_d1_product_release_e2e.py source/backend/core/tests/qualification/
           python -c "import ast,pathlib;ast.parse(pathlib.Path('source/backend/core/tests/qualification/test_d1_product_release_e2e.py').read_text())"
           rm -f "$RUNNER_TEMP/c4d-source.zip"
@@ -267,7 +267,11 @@ jobs:
           actual=set()
           for raw in pathlib.Path(sys.argv[1]).read_text(errors='replace').splitlines():
               line=raw.strip()
-              if line in allowed or re.fullmatch(r'D1_RELEASE_FAIL_(A|B|RETURN_A)_(NAV|NATIVE_PRODUCT|JOURNAL|LOCK)_(AssertionError|TimeoutError|Error|TargetClosedError|TypeError|RuntimeError|DatabaseError|OTHER)',line):
+              if (line in allowed
+                  or re.fullmatch(r'D1_RELEASE_FAIL_(A|B|RETURN_A)_(NAV|NATIVE_PRODUCT|JOURNAL|LOCK)_(AssertionError|TimeoutError|Error|TargetClosedError|TypeError|RuntimeError|DatabaseError|OTHER)',line)
+                  or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(GUEST_SIGNIN|INTENT|FIELDS|FILL|SUBMIT|VAULT)_(BEGIN|PASS)',line)
+                  or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(HOST_UNAVAILABLE_VISIBLE|IDENTITY_REFUSAL_VISIBLE)',line)
+                  or re.fullmatch(r'D1_RELEASE_HTTP_(A|B|RETURN_A)_(LOGIN|LOGOUT|ENROLL_BEGIN|ENROLL_FINISH|INITIAL_BEGIN|INITIAL_FINISH|OPEN_BEGIN|OPEN_FINISH)_[1-5][0-9]{2}',line)):
                   print(line)
                   actual.add(line)
           if sys.argv[2]=='0' and not expected.issubset(actual):

@@ -174,15 +174,46 @@ def _read_focused_value(page,name):
     return value
 
 
-def _login(page,user,initial):
+def _choice_chip(page,label):
+    # Flutter ChoiceChip exposes button semantics and checked state on Web.
+    # Use strict accessible name and roles, not DOM text of a painted label.
+    page.get_by_role("button",name=label,exact=True).or_(
+        page.get_by_role("checkbox",name=label,exact=True)).click()
+
+
+def _login(page,user,initial,label):
+    def marker(name):
+        print(f"D1_RELEASE_UI_{label}_{name}",flush=True)
+    marker("GUEST_SIGNIN_BEGIN")
     page.get_by_role("button",name="Sign in",exact=True).click()
-    page.get_by_text("First vault" if initial else "Existing vault",exact=True).click()
+    marker("GUEST_SIGNIN_PASS")
+    marker("INTENT_BEGIN")
+    try:
+        _choice_chip(page,"First vault" if initial else "Existing vault")
+    except Exception:
+        if page.get_by_text("Sign-in unavailable in this test build.",exact=True).is_visible():
+            marker("HOST_UNAVAILABLE_VISIBLE")
+        raise
+    marker("INTENT_PASS")
     email=page.locator('input[data-d2-native="email"]')
     password=page.locator('input[data-d2-native="password"]')
+    marker("FIELDS_BEGIN")
     email.wait_for(timeout=15000);password.wait_for(timeout=15000)
+    marker("FIELDS_PASS")
+    marker("FILL_BEGIN")
     email.fill(user.email);password.fill(birth.PASSWORD)
+    marker("FILL_PASS")
+    marker("SUBMIT_BEGIN")
     page.get_by_role("button",name="Sign in",exact=True).click()
-    page.get_by_text("Verified local vault",exact=True).wait_for(timeout=120000)
+    marker("SUBMIT_PASS")
+    marker("VAULT_BEGIN")
+    try:
+        page.get_by_text("Verified local vault",exact=True).wait_for(timeout=120000)
+    except Exception:
+        if page.get_by_text("Identity not confirmed. Try again.",exact=True).is_visible():
+            marker("IDENTITY_REFUSAL_VISIBLE")
+        raise
+    marker("VAULT_PASS")
 
 
 def _read(page,reading_id,expected,description=None):
@@ -198,7 +229,7 @@ def _read(page,reading_id,expected,description=None):
 
 def _create(page,value,unit,expected,description=None):
     _fill(page,"Glucose reading",value)
-    page.get_by_text(unit,exact=True).click()
+    _choice_chip(page,unit)
     if description is not None:
         page.get_by_text('Optional context',exact=True).click()
         _fill(page,'Meal description',description)
@@ -279,13 +310,18 @@ def test_actual_product_release_ui(settings):
                             u=urlsplit(r.url)
                             if (u.scheme,u.netloc)==("https",HOST) and u.path.startswith("/api/v1/"):
                                 statuses.setdefault(u.path,[]).append(r.status)
+                                route_names={LOGIN:"LOGIN",LOGOUT:"LOGOUT",EB:"ENROLL_BEGIN",EF:"ENROLL_FINISH",
+                                    IB:"INITIAL_BEGIN",IF:"INITIAL_FINISH",OB:"OPEN_BEGIN",OF:"OPEN_FINISH"}
+                                name=route_names.get(u.path)
+                                if name is not None and 100<=r.status<=599:
+                                    print(f"D1_RELEASE_HTTP_{label}_{name}_{r.status}",flush=True)
                         page.on("response",observe)
                         try:
                             response=page.goto(ORIGIN+"/",wait_until="load",timeout=30000)
                             assert response is not None and response.status==200
                             _semantics(page)
                             stage="NATIVE_PRODUCT"
-                            _login(page,user,initial)
+                            _login(page,user,initial,label)
                             assert statuses.get(LOGIN)==[200]
                             if initial:
                                 assert all(statuses.get(p)==[200] for p in (EB,EF,IB,IF))
