@@ -282,15 +282,24 @@ def test_d12_protected_recovery(settings):
                                 stage="OFFLINE_DENY"
                                 context.set_offline(True)
                                 response=page.reload(wait_until="load",timeout=60000)
+                                print(f"D12_OFFLINE_RELOAD_STATUS {response.status if response else 0}",flush=True)
                                 assert response and response.status==200
                                 page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+                                print("D12_OFFLINE_FLUTTER_VIEW_PASS",flush=True)
                                 placeholder=page.locator("flt-semantics-placeholder")
                                 placeholder.wait_for(state="attached",timeout=30000)
                                 placeholder.evaluate("(element) => element.click()")
                                 sign=page.get_by_role("button",name="Sign in",exact=True)
                                 sign.wait_for(timeout=15000)
-                                assert page.evaluate("navigator.onLine") is False
-                                assert page.get_by_text("Local vault verified.",exact=True).count()==0
+                                print("D12_OFFLINE_GUEST_SIGN_IN_PASS",flush=True)
+                                online=page.evaluate("navigator.onLine")
+                                print("D12_OFFLINE_NETWORK_FLAG "+("OFFLINE" if online is False else "ONLINE_OR_UNKNOWN"),flush=True)
+                                assert online is False
+                                vault=page.get_by_text("Local vault verified.",exact=True)
+                                count=vault.count()
+                                visible=sum(1 for item in vault.all() if item.is_visible())
+                                print(f"D12_OFFLINE_PROTECTED_UI {count} {visible}",flush=True)
+                                assert count==0
                                 print("D12_PROTECTED_OFFLINE_GUEST_ONLY",flush=True)
                                 # Ordinary sign-in with the same QA fixture must
                                 # not establish authority while offline.
