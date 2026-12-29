@@ -196,6 +196,9 @@ def test_d12_protected_recovery(settings):
                             remaining=max(0,601-(time.monotonic()-first_done))
                             if remaining: time.sleep(remaining)
                             context.set_offline(False)
+                            cdp.send("Network.emulateNetworkConditions", {"offline":False,"latency":0,
+                                "downloadThroughput":-1,"uploadThroughput":-1})
+                            page.wait_for_function("navigator.onLine === true",timeout=10000)
                             print("D12_PROTECTED_CONNECTIVITY_RESTORED",flush=True)
                         statuses={}
                         seen=set()
@@ -281,6 +284,12 @@ def test_d12_protected_recovery(settings):
                                 first_done=time.monotonic()
                                 stage="OFFLINE_DENY"
                                 context.set_offline(True)
+                                # Standard Chromium target-level network emulation;
+                                # no modification to credentials, storage or app.
+                                cdp.send("Network.emulateNetworkConditions", {"offline":True,"latency":0,
+                                    "downloadThroughput":-1,"uploadThroughput":-1})
+                                print("D12_OFFLINE_CDP_NETWORK_APPLIED",flush=True)
+                                page.wait_for_function("navigator.onLine === false",timeout=10000)
                                 response=page.reload(wait_until="load",timeout=60000)
                                 print(f"D12_OFFLINE_RELOAD_STATUS {response.status if response else 0}",flush=True)
                                 assert response and response.status==200
@@ -295,6 +304,16 @@ def test_d12_protected_recovery(settings):
                                 online=page.evaluate("navigator.onLine")
                                 print("D12_OFFLINE_NETWORK_FLAG "+("OFFLINE" if online is False else "ONLINE_OR_UNKNOWN"),flush=True)
                                 assert online is False
+                                # Actual network denial, independent of the flag:
+                                # the approved public health endpoint is never cached.
+                                probe=page.evaluate("""async ()=>{
+                                  try{
+                                    const r=await fetch('/api/v1/health',{cache:'no-store'});
+                                    return {denied:false,status:r.status};
+                                  }catch(error){return {denied:true,status:0};}
+                                }""")
+                                print(f"D12_OFFLINE_HEALTH_PROBE {int(probe['denied'])} {probe['status']}",flush=True)
+                                assert probe=={"denied":True,"status":0}
                                 vault=page.get_by_text("Local vault verified.",exact=True)
                                 count=vault.count()
                                 visible=sum(1 for item in vault.all() if item.is_visible())
