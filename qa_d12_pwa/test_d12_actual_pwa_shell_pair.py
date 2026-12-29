@@ -149,20 +149,28 @@ def wait_uncontrolled_activation(context,version):
     # skipWaiting, unregister, forced update or storage clearing.
     assert not context.pages
     deadline=time.monotonic()+30
+    seen=set()
     while time.monotonic()<deadline:
         matching=[w for w in context.service_workers
                   if w.url.startswith(ORIGIN+"/iamina_service_worker.js?")
-                  and parse_qs(urlsplit(w.url).query).get("release")==[version]]
+                  and parse_qs(urlsplit(w.url).query).get("release") in [["0.1.1+3"],["0.1.1+4"]]]
         for worker in matching:
             try:
                 state=worker.evaluate("""async ()=>{
-                  const active=self.registration.active;
-                  return {release:active?new URL(active.scriptURL).searchParams.get('release'):null,
+                  const release=w=>w?new URL(w.scriptURL).searchParams.get('release'):null;
+                  const active=self.registration.active,waiting=self.registration.waiting;
+                  return {release:release(active),waiting:release(waiting),
                     activated:active?.state==='activated',
                     clients:(await self.clients.matchAll({type:'window',includeUncontrolled:true})).length};
                 }""")
             except Exception:
                 continue
+            def label(value):
+                return {"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR",None:"NONE"}.get(value,"OTHER")
+            observed=(label(state["release"]),label(state["waiting"]),int(bool(state["activated"])),state["clients"])
+            if observed not in seen:
+                seen.add(observed)
+                print("D12_SW_SCOPE_STATE "+ " ".join(map(str,observed)),flush=True)
             if state["release"]==version and state["activated"] and state["clients"]==0:
                 return
         time.sleep(.25)
