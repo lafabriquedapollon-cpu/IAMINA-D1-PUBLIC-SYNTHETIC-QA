@@ -109,7 +109,7 @@ jobs:
           test "$(git hash-object qa/qa_product_initial/main.dart)" = 6f473faaf21709e89e0245c3c09232c41f535c33
           test "$(git hash-object qa/qa_product_initial/product_runtime_bootstrap.mjs)" = 720f8aa181d320c0c9c9539a4b8b38986d5b83be
           test "$(git hash-object qa/qa_product_initial/index.html)" = 96a3f66b87c32b7661d584b2be971d1f2453f427
-          test "$(git hash-object qa/qa_product_initial/test_d1_actual_dev_product.py)" = 6b910dd9eab3099e6402bdde58f5623c187108dd
+          test "$(git hash-object qa/qa_product_initial/test_d1_actual_dev_product.py)" = a7609509b608c1ca8ff0581864f4cc9a3f2de052
           test "$(git hash-object qa/qa_product_journal/0030_d1_product_setup_journal.py)" = 3d72857aec40780cf5abb80f4072dde747e9d297
           test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal.py)" = 375df76e85225469aa031963d00e4fd355718109
           test "$(git hash-object qa/qa_product_journal/d1_product_setup_journal_model.py)" = c84b88157fcb03f5da5ffba71308bb02f0840f6b
