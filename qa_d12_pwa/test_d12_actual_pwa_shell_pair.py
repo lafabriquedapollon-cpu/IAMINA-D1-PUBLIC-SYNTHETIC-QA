@@ -127,9 +127,19 @@ def shell(page,version,offline):
     print("D12_OPEN_UI_PASS",flush=True)
     assert page.evaluate("navigator.onLine") is (not offline)
     print("D12_OPEN_CONTROLLER_BEGIN",flush=True)
-    page.wait_for_function(
-        "(v) => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')===v",
-        arg=version,timeout=60000)
+    if version=="0.1.1+5":
+        # The server serves the current bytes even at an old query URL.
+        # Require an actually activated controlling registration, then prove
+        # the controller's served payload independently of that URL below.
+        page.wait_for_function("""async ()=>{
+          const r=await navigator.serviceWorker.getRegistration();
+          return navigator.serviceWorker.controller&&r?.active?.state==='activated'&&
+            r.active.scriptURL===navigator.serviceWorker.controller.scriptURL;
+        }""",timeout=60000)
+    else:
+        page.wait_for_function(
+            "(v) => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')===v",
+            arg=version,timeout=60000)
     print("D12_OPEN_CONTROLLER_PASS",flush=True)
     evidence=page.evaluate("""async ({version,modules})=>{
       const name='iamina-app-shell-'+version, keys=await caches.keys();
@@ -183,6 +193,10 @@ def wait_uncontrolled_activation(context,version):
                   const active=self.registration.active,waiting=self.registration.waiting;
                   return {release:release(active),waiting:release(waiting),
                     activated:active?.state==='activated',
+                    ownRelease:typeof IAMINA_CACHE_SCHEMA==='string'?IAMINA_CACHE_SCHEMA:null,
+                    ownCache:typeof CACHE_NAME==='string'?CACHE_NAME:null,
+                    ownURLIsActive:active?.scriptURL===self.location.href,
+                    shellKeys:(await caches.keys()).filter(x=>x.startsWith('iamina-app-shell-')).sort(),
                     clients:(await self.clients.matchAll({type:'window',includeUncontrolled:true})).length};
                 }""")
             except Exception:
@@ -193,7 +207,18 @@ def wait_uncontrolled_activation(context,version):
             if observed not in seen:
                 seen.add(observed)
                 print("D12_SW_SCOPE_STATE "+ " ".join(map(str,observed)),flush=True)
-            if state["release"]==version and state["activated"] and state["clients"]==0:
+            cache_exact=state["shellKeys"]==["iamina-app-shell-"+version]
+            code_observed=(label(state["ownRelease"]),int(bool(state["ownURLIsActive"])),int(cache_exact))
+            if code_observed not in seen:
+                seen.add(code_observed)
+                print("D12_SW_CODE_STATE "+" ".join(map(str,code_observed)),flush=True)
+            if version=="0.1.1+5":
+                if (state["ownRelease"]==version and state["ownCache"]=="iamina-app-shell-"+version
+                    and state["ownURLIsActive"] and state["activated"] and state["clients"]==0 and cache_exact):
+                    print("D12_RESTORE_ACTIVE_CODE_AND_CACHE_ZERO_CLIENTS",flush=True)
+                    print("D12_RESTORE_ACTIVE_URL_"+label(state["release"]),flush=True)
+                    return
+            elif state["release"]==version and state["activated"] and state["clients"]==0:
                 return
         time.sleep(.25)
     raise TimeoutError("natural activation with zero guest tabs not observed")
@@ -313,6 +338,20 @@ def test_d12_actual_pwa_shell_pair():
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+5",True)
                     print("D12_PWA_RESTORE_OFFLINE_TAB_REOPEN",flush=True)
+                    # Network is still disabled. Fetch a known, exact
+                    # precached shell file with a new query and no-store to
+                    # establish the actual controller served +5 bytes.
+                    served=page.evaluate("""async ()=>{
+                      if(navigator.onLine||!navigator.serviceWorker.controller)return null;
+                      const response=await fetch('/flutter_bootstrap.js?d12_proof=restore', {cache:'no-store'});
+                      const hash=await crypto.subtle.digest('SHA-256',await response.arrayBuffer());
+                      return {status:response.status,sha:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join(''),
+                        urlRelease:new URL(navigator.serviceWorker.controller.scriptURL).searchParams.get('release')};
+                    }""")
+                    expected=hashlib.sha256((pair["restore"][0]/"flutter_bootstrap.js").read_bytes()).hexdigest()
+                    assert served is not None and served["status"]==200 and served["sha"]==expected
+                    print("D12_RESTORE_CONTROLLED_OFFLINE_BYTES_EXACT "+expected,flush=True)
+                    print("D12_RESTORE_CONTROLLED_URL_"+{"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE"}.get(served["urlRelease"],"OTHER"),flush=True)
                     assert not outside and not api
                     print("D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS",flush=True)
                     page.close()
