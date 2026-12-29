@@ -232,8 +232,33 @@ def _journal_stage(label,operation,step,call):
     return result
 
 
-def _journal_fill(page,label,operation,step,name,value):
+def _scroll_public(page,locator,direction):
+    # Normal wheel movement in the middle of the visible Flutter scroll area.
+    # No internal widget/DOM storage access, retry of actions, or secret data.
+    assert direction in (-1,1)
+    viewport=page.viewport_size
+    assert viewport is not None
+    def visible_in_view():
+        if not locator.is_visible():
+            return False
+        box=locator.bounding_box()
+        return box is not None and (
+            0 < box["x"]+box["width"]/2 < viewport["width"] and
+            0 < box["y"]+box["height"]/2 < viewport["height"])
+    for _ in range(6):
+        if visible_in_view():
+            return
+        page.mouse.move(viewport["width"]//2, viewport["height"]//2)
+        page.mouse.wheel(0,direction*320)
+        page.wait_for_timeout(120)  # allow the actual wheel movement to settle
+    # Existing exact locator assertion/action follows; no new wait budget.
+
+
+def _journal_fill(page,label,operation,step,name,value,*,lookup_direction=None):
     field=page.get_by_role("textbox",name=name,exact=True)
+    if lookup_direction is not None:
+        _journal_stage(label,operation,"ID_SCROLL",
+            lambda:_scroll_public(page,field,lookup_direction))
     _journal_stage(label,operation,step+"_VISIBLE",
         lambda:field.wait_for(timeout=15000))
     _journal_stage(label,operation,step+"_FOCUS",field.click)
@@ -243,31 +268,45 @@ def _journal_fill(page,label,operation,step,name,value):
     _journal_stage(label,operation,step+"_ENTER",enter)
 
 
-def _read(page,reading_id,expected,description=None,*,label,operation):
-    _journal_fill(page,label,operation,"ID","Reading ID",reading_id)
-    _journal_stage(label,operation,"SUBMIT",
-        lambda:page.get_by_role("button",name="Read",exact=True).click())
+def _read(page,reading_id,expected,description=None,*,label,operation,lookup_direction=1):
+    _journal_fill(page,label,operation,"ID","Reading ID",reading_id,
+        lookup_direction=lookup_direction)
+    submit=page.get_by_role("button",name="Read",exact=True)
+    _journal_stage(label,operation,"READ_SCROLL",lambda:_scroll_public(page,submit,1))
+    _journal_stage(label,operation,"SUBMIT",submit.click)
     if expected is None:
-        _journal_stage(label,operation,"MISSING",
-            lambda:page.get_by_text("No reading for this identifier.",exact=True).wait_for(timeout=15000))
+        missing=page.get_by_text("No reading for this identifier.",exact=True)
+        _journal_stage(label,operation,"MISSING_SCROLL",lambda:_scroll_public(page,missing,1))
+        _journal_stage(label,operation,"MISSING",lambda:missing.wait_for(timeout=15000))
     else:
-        _journal_stage(label,operation,"VALUE",
-            lambda:page.get_by_text(expected,exact=True).wait_for(timeout=15000))
+        value=page.get_by_text(expected,exact=True)
+        _journal_stage(label,operation,"VALUE_SCROLL",lambda:_scroll_public(page,value,1))
+        _journal_stage(label,operation,"VALUE",lambda:value.wait_for(timeout=15000))
         if description is not None:
-            _journal_stage(label,operation,"DESCRIPTION",
-                lambda:page.get_by_text('Description : '+description,exact=True).wait_for(timeout=15000))
+            detail=page.get_by_text('Description : '+description,exact=True)
+            _journal_stage(label,operation,"DESCRIPTION_SCROLL",lambda:_scroll_public(page,detail,1))
+            _journal_stage(label,operation,"DESCRIPTION",lambda:detail.wait_for(timeout=15000))
 
 
 def _create(page,value,unit,expected,description=None,*,label):
     operation="CREATE"
+    glucose=page.get_by_role("textbox",name="Glucose reading",exact=True)
+    _journal_stage(label,operation,"GLUCOSE_SCROLL",lambda:_scroll_public(page,glucose,-1))
     _journal_fill(page,label,operation,"GLUCOSE","Glucose reading",value)
     _journal_stage(label,operation,"UNIT",lambda:_choice_chip(page,unit))
     if description is not None:
         _journal_stage(label,operation,"CONTEXT",
             lambda:page.get_by_text('Optional context',exact=True).click())
         _journal_fill(page,label,operation,"MEAL","Meal description",description)
-    _journal_stage(label,operation,"SAVE",
-        lambda:page.get_by_role("button",name="Save reading",exact=True).click())
+        # Parent owns the controller; closing the tile does not clear its text.
+        context=page.get_by_text("Optional context",exact=True)
+        _journal_stage(label,operation,"CONTEXT_SCROLL",lambda:_scroll_public(page,context,-1))
+        _journal_stage(label,operation,"CONTEXT_CLOSE",context.click)
+        meal=page.get_by_role("textbox",name="Meal description",exact=True)
+        _journal_stage(label,operation,"MEAL_HIDDEN",lambda:meal.wait_for(state="hidden",timeout=15000))
+    save=page.get_by_role("button",name="Save reading",exact=True)
+    _journal_stage(label,operation,"SAVE_SCROLL",lambda:_scroll_public(page,save,1))
+    _journal_stage(label,operation,"SAVE",save.click)
     try:
         _journal_stage(label,operation,"SAVED",
             lambda:page.get_by_text("Reading saved locally.",exact=True).wait_for(timeout=30000))
@@ -279,14 +318,18 @@ def _create(page,value,unit,expected,description=None,*,label):
             if page.get_by_text(msg,exact=True).is_visible():
                 print(f"D1_RELEASE_JOURNAL_{label}_{operation}_{code}_VISIBLE",flush=True)
         raise
+    lookup=page.get_by_role("textbox",name="Reading ID",exact=True)
+    _journal_stage(label,operation,"RECEIPT_SCROLL",lambda:_scroll_public(page,lookup,1))
     reading_id=_journal_stage(label,operation,"RECEIPT_ID",
         lambda:_read_focused_value(page,"Reading ID"))
     _read(page,reading_id,expected,description,label=label,operation="CREATED_READ")
     return reading_id
 
 
-def _lock(page):
-    page.get_by_role("button",name="Lock and sign out",exact=True).click()
+def _lock(page,label):
+    lock=page.get_by_role("button",name="Lock and sign out",exact=True)
+    _journal_stage(label,"LOCK","BUTTON_SCROLL",lambda:_scroll_public(page,lock,-1))
+    _journal_stage(label,"LOCK","BUTTON",lock.click)
     page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
     assert page.get_by_text("Verified local vault",exact=True).count()==0
 
@@ -384,10 +427,10 @@ def test_actual_product_release_ui(settings):
                                 assert ids["B"]!=ids["A"]
                             else:
                                 _read(page,ids["A"],"7.83 mmol/L","Fictitious breakfast — فطور",label=label,operation="RETURN_READ")
-                                _read(page,ids["B"],None,label=label,operation="ISOLATION_READ")
+                                _read(page,ids["B"],None,label=label,operation="ISOLATION_READ",lookup_direction=-1)
                             print("D1_RELEASE_"+label+"_JOURNAL_UI_PASS",flush=True)
                             stage="LOCK"
-                            _lock(page)
+                            _lock(page,label)
                             assert len(statuses.get(LOGOUT,[]))==1 and 200<=statuses[LOGOUT][0]<300
                             assert not outside
                             print("D1_RELEASE_"+label+"_LOCK_PASS",flush=True)
