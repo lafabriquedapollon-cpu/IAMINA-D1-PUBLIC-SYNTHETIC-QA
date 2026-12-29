@@ -1,0 +1,306 @@
+name: IAMINA D1 actual release C4-D E2E
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/d1-c4d-product-release-e2e.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-d1-c4d-product-release-e2e
+  cancel-in-progress: false
+jobs:
+  common-origin:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-qa-synthetic-not-for-production
+      DEBUG: 'True'
+      ALLOWED_HOSTS: iamina-web.example.invalid
+      CORS_ALLOWED_ORIGINS: https://iamina-web.example.invalid
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6389/0
+      FIREBASE_CREDENTIALS_PATH: ''
+      ENABLE_FIREBASE_MIGRATION: 'False'
+      GEMINI_API_KEY: ''
+      GOOGLE_API_KEY: ''
+      GROQ_API_KEY: ''
+      OPENAI_API_KEY: ''
+      ANTHROPIC_API_KEY: ''
+      KIMI_API_KEY: ''
+      LLM_PROVIDER: fallback
+      USE_KIMI: 'False'
+      MEDICAL_PILOT_MODE: 'False'
+      LLM_MEDICAL_STREAMING: 'False'
+      NARRATION_PROTECTED_PROVIDER_SHADOW: 'False'
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: 'False'
+      ALLOW_INSULIN_ADVICE: 'False'
+      ALLOW_DIAGNOSIS: 'False'
+      D1_COMMON_QA_RUNNER: '1'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify exact real product candidate overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test ! -e source/.env && test ! -e source/backend/.env
+          base64 -d qa/qa_product_release/c4d-source.zip.b64 > "$RUNNER_TEMP/c4d-source.zip"
+          echo "9758e837519728b827ab6f63b47f7a0a6ce5751e44d686a2f136bf9d418d9bd5  $RUNNER_TEMP/c4d-source.zip" | sha256sum -c -
+          python - <<'PY'
+          import zipfile, os, hashlib, pathlib, json
+          z=zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'c4d-source.zip')
+          manifest=json.loads(z.read('manifest.json'))
+          assert manifest['base']=='f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
+          assert len(manifest['files'])==51
+          assert set(z.namelist())==set(manifest['files'])|{'manifest.json'}
+          dst=pathlib.Path('source').resolve()
+          for name,meta in manifest['files'].items():
+              path=pathlib.PurePosixPath(name)
+              assert not path.is_absolute() and '..' not in path.parts and path.parts[0] in ('frontend','backend')
+              assert not any(part.startswith('.') for part in path.parts)
+              assert not any(x in name.lower() for x in ['.env','private_key','credential.json','db.sqlite','password'])
+              data=z.read(name)
+              assert len(data)==meta['bytes'] and hashlib.sha256(data).hexdigest()==meta['sha256']
+              file=(dst/name).resolve(); assert file.is_relative_to(dst)
+              file.parent.mkdir(parents=True,exist_ok=True); file.write_bytes(data)
+          print('C4D_OVERLAY_51_HASHES_PASS')
+          PY
+          mkdir -p source/backend/core/tests/qualification
+          echo 'd685db1a845edc1c0991f8cfae5ccec8aa92d02a9531238857a14877c0261f8c  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
+          cp qa/qa_product_release/test_d1_product_release_e2e.py source/backend/core/tests/qualification/
+          python -c "import ast,pathlib;ast.parse(pathlib.Path('source/backend/core/tests/qualification/test_d1_product_release_e2e.py').read_text())"
+          rm -f "$RUNNER_TEMP/c4d-source.zip"
+      - name: Prepare isolated runner-only TCP socket relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(ps -p 1 -o comm=)" = systemd
+          test -x /usr/lib/systemd/systemd-socket-proxyd
+          test ! -e /run/systemd/system/iamina-d1-qa-tls.socket
+          test ! -e /run/systemd/system/iamina-d1-qa-tls.service
+          python - <<'PY'
+          import socket
+          with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+              listener.bind(("127.0.0.1",8443))
+          print("D1_TLS_BACKEND_PREFLIGHT_PASS")
+          PY
+          test -z "$(ss -ltnH 'sport = :443')"
+          units="$RUNNER_TEMP/d1-common-systemd"
+          mkdir -m 700 "$units"
+          cat > "$units/iamina-d1-qa-tls.socket" <<'UNIT'
+          [Unit]
+          Description=IAMINA isolated QA TLS loopback listener
+          [Socket]
+          ListenStream=127.0.0.1:443
+          Accept=no
+          Service=iamina-d1-qa-tls.service
+          IPAddressDeny=any
+          IPAddressAllow=127.0.0.1/32
+          UNIT
+          cat > "$units/iamina-d1-qa-tls.service" <<'UNIT'
+          [Unit]
+          Description=IAMINA isolated QA encrypted TCP passthrough
+          Requires=iamina-d1-qa-tls.socket
+          After=iamina-d1-qa-tls.socket
+          [Service]
+          ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8443
+          DynamicUser=yes
+          NoNewPrivileges=yes
+          CapabilityBoundingSet=
+          AmbientCapabilities=
+          IPAddressDeny=any
+          IPAddressAllow=127.0.0.1/32
+          RestrictAddressFamilies=AF_INET AF_UNIX
+          RestrictNetworkInterfaces=lo
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+          PrivateDevices=yes
+          RestrictSUIDSGID=yes
+          LockPersonality=yes
+          UNIT
+          systemd-analyze verify "$units/iamina-d1-qa-tls.socket" "$units/iamina-d1-qa-tls.service"
+          touch "$units/created-by-this-run"
+          sudo install -m 644 "$units/iamina-d1-qa-tls.socket" /run/systemd/system/iamina-d1-qa-tls.socket
+          sudo install -m 644 "$units/iamina-d1-qa-tls.service" /run/systemd/system/iamina-d1-qa-tls.service
+          sudo systemctl daemon-reload
+          sudo systemctl start iamina-d1-qa-tls.socket
+          systemctl is-active --quiet iamina-d1-qa-tls.socket
+          test "$(ss -ltnH 'sport = :443' | awk '{print $4}')" = '127.0.0.1:443'
+          test "$(systemctl show -p DynamicUser --value iamina-d1-qa-tls.service)" = yes
+          test "$(systemctl show -p NoNewPrivileges --value iamina-d1-qa-tls.service)" = yes
+          test "$(systemctl show -p RestrictNetworkInterfaces --value iamina-d1-qa-tls.service)" = lo
+          echo D1_TLS_LOOPBACK_RELAY_READY
+      - name: Early exact browser preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          python -m pip install playwright==1.65.3
+          echo D1_BROWSER_PREFLIGHT_IMAGE_PIN_BEGIN
+          test "${ImageOS:-}" = ubuntu24
+          test "${ImageVersion:-}" = 20261129.29.1
+          echo D1_BROWSER_PREFLIGHT_IMAGE_PIN_PASS
+          echo D1_BROWSER_PREFLIGHT_CHROME_PACKAGE_PIN_BEGIN
+          test -x /opt/google/chrome/chrome
+          test "$(dpkg-query -W -f='${Status}' google-chrome-stable)" = "install ok installed"
+          package_version="$(dpkg-query -W -f='${Version}' google-chrome-stable)"
+          test "${package_version%%-*}" = "158.0.8127.88"
+          echo D1_BROWSER_PREFLIGHT_CHROME_PACKAGE_PIN_PASS
+          echo D1_BROWSER_PREFLIGHT_CHROME_PRODUCT_VERSION_BEGIN
+          test "$(/opt/google/chrome/chrome --product-version)" = "158.0.8127.88"
+          echo D1_BROWSER_PREFLIGHT_CHROME_PRODUCT_VERSION_PASS
+          echo D1_BROWSER_PREFLIGHT_LIBATOMIC_BEGIN
+          ldconfig -p | grep -F libatomic.so.1 > /dev/null
+          echo D1_BROWSER_PREFLIGHT_LIBATOMIC_PASS
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
+          echo D1_STATIC_BROWSER_VERSION_PASS
+      - name: Exact Flutter SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version --machine > "$RUNNER_TEMP/d1-sdk-version.json"
+          python -c 'import json,sys; x=json.load(open(sys.argv[1])); assert x["frameworkVersion"]=="3.41.7" and x["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7" and x["dartSdkVersion"]=="3.11.5"' "$RUNNER_TEMP/d1-sdk-version.json"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" precache --web
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Native and browser qualification dependencies
+        working-directory: source/backend
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
+          sudo apt-get install -y libnss3-tools
+      - name: Flutter exact dependency lock
+        working-directory: source/frontend
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+      - name: Actual release native A B A partial proof
+        working-directory: source/backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tls="$RUNNER_TEMP/d1-common-tls"
+          mkdir -m 700 "$tls"
+          trap 'rm -rf "$tls"' EXIT
+          openssl req -x509 -newkey rsa:3072 -nodes -days 1 -sha256 \
+            -subj '/CN=IAMINA disposable QA runner root' \
+            -addext 'basicConstraints=critical,CA:TRUE' \
+            -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+            -keyout "$tls/ca.key" -out "$tls/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -sha256 \
+            -subj '/CN=iamina-web.example.invalid' \
+            -keyout "$tls/leaf.key" -out "$tls/leaf.csr" >/dev/null 2>&1
+          printf 'subjectAltName=DNS:iamina-web.example.invalid\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > "$tls/leaf.ext"
+          openssl x509 -req -in "$tls/leaf.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" \
+            -CAcreateserial -days 1 -sha256 -extfile "$tls/leaf.ext" -out "$tls/leaf.crt" >/dev/null 2>&1
+          openssl verify -CAfile "$tls/ca.crt" -verify_hostname iamina-web.example.invalid "$tls/leaf.crt"
+          test ! -e "$HOME/.pki/nssdb/cert9.db"
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N --empty-password -d "sql:$HOME/.pki/nssdb"
+          certutil -A -d "sql:$HOME/.pki/nssdb" -n 'IAMINA disposable QA root' -t 'C,,' -i "$tls/ca.crt"
+          sudo install -m 644 "$tls/ca.crt" /usr/local/share/ca-certificates/iamina-d1-qa.crt
+          sudo update-ca-certificates >/dev/null
+          printf '127.0.0.1 iamina-web.example.invalid\n' | sudo tee -a /etc/hosts >/dev/null
+          test "$(getent ahostsv4 iamina-web.example.invalid | awk '{print $1}' | sort -u)" = 127.0.0.1
+          export D1_QA_TLS_CERT="$tls/leaf.crt" D1_QA_TLS_KEY="$tls/leaf.key"
+          export D1_QA_FRONTEND_ROOT="$GITHUB_WORKSPACE/source/frontend"
+          echo D1_PHASE_PYTEST_BEGIN
+          result=0
+          python -m pytest -q -s --tb=no --disable-warnings core/tests/qualification/test_d1_product_release_e2e.py::test_actual_product_release_ui > "$tls/test.log" 2>&1 || result=$?
+          python - "$tls/test.log" "$result" <<'PY'
+          import pathlib,sys,re
+          expected={
+            'D1_RELEASE_COMPILE_PASS','D1_RELEASE_TLS_SERVER_PASS','D1_RELEASE_CDP_PRF_CONFIGURED',
+            'D1_RELEASE_IRREVERSIBLE_CONSUMPTION_PASS','D1_RELEASE_RELOAD_UI_PERSISTENCE_PASS',
+            'D1_RELEASE_PHYSICAL_TAB_REOPEN_NOT_QUALIFIED','D1_RELEASE_ALL_21_FIELDS_NOT_QUALIFIED',
+          }
+          for account in ('A','B','RETURN_A'):
+              for stage in ('NATIVE_VAULT','JOURNAL_UI','LOCK'):
+                  expected.add(f'D1_RELEASE_{account}_{stage}_PASS')
+          allowed=expected|{'D1_RELEASE_COMPILE_BEGIN','D1_RELEASE_CDP_PRF_UNAVAILABLE'}
+          actual=set()
+          for raw in pathlib.Path(sys.argv[1]).read_text(errors='replace').splitlines():
+              line=raw.strip()
+              if line in allowed or re.fullmatch(r'D1_RELEASE_FAIL_(A|B|RETURN_A)_(NAV|NATIVE_PRODUCT|JOURNAL|LOCK)_(AssertionError|TimeoutError|Error|TargetClosedError|TypeError|RuntimeError|DatabaseError|OTHER)',line):
+                  print(line)
+                  actual.add(line)
+          if sys.argv[2]=='0' and not expected.issubset(actual):
+              raise SystemExit('D1_RELEASE_MARKER_MISSING')
+          PY
+          if test "$result" -eq 0; then
+            pid="$(systemctl show -p MainPID --value iamina-d1-qa-tls.service)"
+            test "$pid" -gt 0
+            sudo python3 - "$pid" <<'PY'
+          import pathlib,sys
+          lines=pathlib.Path("/proc/"+sys.argv[1]+"/status").read_text().splitlines()
+          uid=next(x.split()[1:] for x in lines if x.startswith("Uid:"))
+          caps=next(x.split()[1] for x in lines if x.startswith("CapEff:"))
+          assert all(int(x)>0 for x in uid) and int(caps,16)==0
+          print("D1_TLS_RELAY_UNPRIVILEGED_PASS")
+          PY
+            echo D1_RELEASE_RELOAD_PROOF_PARTIAL
+          else
+            echo D1_RELEASE_E2E_RED
+            exit 1
+          fi
+      - name: Remove runner-only TLS listener and trust
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/d1-common-systemd/created-by-this-run"; then
+            sudo systemctl stop iamina-d1-qa-tls.socket iamina-d1-qa-tls.service 2>/dev/null || true
+            sudo rm -f /run/systemd/system/iamina-d1-qa-tls.socket /run/systemd/system/iamina-d1-qa-tls.service
+            sudo systemctl daemon-reload
+            test -z "$(ss -ltnH 'sport = :443')" || exit 1
+            rm -rf "$RUNNER_TEMP/d1-common-systemd"
+          fi
+          sudo rm -f /usr/local/share/ca-certificates/iamina-d1-qa.crt
+          sudo update-ca-certificates >/dev/null
+          if command -v certutil >/dev/null && test -d "$HOME/.pki/nssdb"; then
+            certutil -D -d "sql:$HOME/.pki/nssdb" -n 'IAMINA disposable QA root' 2>/dev/null || true
+          fi

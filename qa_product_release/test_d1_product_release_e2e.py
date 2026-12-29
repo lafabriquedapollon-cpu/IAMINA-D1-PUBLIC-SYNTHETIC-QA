@@ -1,0 +1,341 @@
+"""Actual D1 product host, local loopback TLS runner only.
+
+Uses the normal release UI, native identity, native WebAuthn and Chrome's
+official virtual authenticator with its real PRF support. No app-side PRF
+substitute, credential import/export, fake lease, qualification grant, storage
+reset, bypass, or external service. Same-target reload proves persistence;
+positive authentication after physical tab close remains unqualified.
+"""
+import os
+import re
+import ssl
+import subprocess
+import threading
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.parse import urlsplit
+from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.wsgi import get_wsgi_application
+from django.db import connection
+from playwright.sync_api import sync_playwright
+
+from core.d1_provision_authority import _qualification
+from core.tests import test_d1_account_birth as birth
+from core.models import D1ProductInitialConsumption, D1AccountBirth
+
+ORIGIN = "https://iamina-web.example.invalid"
+HOST = "iamina-web.example.invalid"
+pytestmark = pytest.mark.django_db(transaction=True)
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+LOGIN="/api/v1/auth/login"
+LOGOUT="/api/v1/auth/logout"
+EB="/api/v1/d1/webauthn/enroll/begin"
+EF="/api/v1/d1/webauthn/enroll/finish"
+IB="/api/v1/d1/product/initial/begin"
+IF="/api/v1/d1/product/initial/finish"
+OB="/api/v1/d1/product/open/begin"
+OF="/api/v1/d1/product/open/finish"
+NATIVE_PATHS={("POST",p) for p in (LOGIN,LOGOUT,EB,EF,IB,IF,OB,OF)}|{("GET","/api/v1/health")}
+
+
+class _LocalTLS(ThreadingMixIn,WSGIServer):
+    daemon_threads=True
+
+
+class _SecureRequest(WSGIRequestHandler):
+    def get_environ(self):
+        values=super().get_environ()
+        values["HTTPS"]="on"
+        return values
+    def log_message(self,*args):
+        pass
+
+
+def _runner_path(name):
+    temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    path=Path(os.environ[name]).resolve(strict=True)
+    assert path.is_relative_to(temp)
+    return path
+
+
+def _fixture_users():
+    # Existing guard restricts this fixture to the exact disposable PG runner.
+    _qualification(ORIGIN)
+    model=get_user_model()
+    names=("d1-release-a","d1-release-b")
+    assert not model.objects.filter(email__in=[n+"@example.invalid" for n in names]).exists()
+    users=tuple(birth.create(n) for n in names)
+    assert users[0].pk!=users[1].pk
+    for user in users:
+        assert D1AccountBirth.objects.filter(owner_id=user.pk,provision_started=False,held=False).exists()
+        assert not D1ProductInitialConsumption.objects.filter(owner_id=user.pk).exists()
+    return users
+
+
+def _static_boot_application(build_root,build_files):
+    # Existing isolated runner static adapter, no arbitrary file serving.
+    from mimetypes import guess_type
+    root=build_root.resolve(strict=True)
+    allow={"/"+name for name in build_files}
+    def app(environ,start_response):
+        method=environ["REQUEST_METHOD"]
+        if method not in ("GET","HEAD"):
+            start_response("405 Method Not Allowed",[("Content-Length","0")]);return [b""]
+        path=environ["PATH_INFO"]
+        path="/index.html" if path=="/" else path
+        if path not in allow:
+            start_response("404 Not Found",[("Content-Length","0")]);return [b""]
+        file=(root/path.removeprefix("/")).resolve(strict=True)
+        if not file.is_relative_to(root) or not file.is_file():
+            start_response("404 Not Found",[("Content-Length","0")]);return [b""]
+        content=file.read_bytes()
+        content_type={".mjs":"text/javascript",".js":"text/javascript",".wasm":"application/wasm"}.get(
+            file.suffix) or guess_type(file.name)[0] or "application/octet-stream"
+        start_response("200 OK",[("Content-Type",content_type),("Content-Length",str(len(content))),
+            ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
+        return [content if method=="GET" else b""]
+    return app
+
+
+def _compose_roles(static,native,build_files):
+    assets={"/"+name for name in build_files}|{"/"}
+    def app(environ,start_response):
+        method,path=environ["REQUEST_METHOD"],environ["PATH_INFO"]
+        if method in ("GET","HEAD") and path in assets:
+            return static(environ,start_response)
+        if not environ.get("QUERY_STRING") and (method,path) in NATIVE_PATHS:
+            return native(environ,start_response)
+        start_response("404 Not Found",[("Content-Length","0"),("Cache-Control","no-store")])
+        return [b""]
+    return app
+
+
+def _build_product():
+    source=Path(os.environ["D1_QA_FRONTEND_ROOT"]).resolve(strict=True)
+    out=Path(os.environ["RUNNER_TEMP"])/"d1-product-release-c4"
+    assert not out.exists()
+    print("D1_RELEASE_COMPILE_BEGIN",flush=True)
+    subprocess.run(["flutter","build","web","--release","--no-pub",
+        "--no-wasm-dry-run","--no-web-resources-cdn","--base-href=/",
+        "--target=lib/main.dart",f"--output={out}",
+        "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true",
+        "--dart-define=IAMINA_D1_PRODUCT_RELEASE_CANDIDATE=true",
+        "--dart-define=IAMINA_D1_SYNTHETIC_ENTRY=false",
+        "--dart-define=ENABLE_FIREBASE_MIGRATION=false",
+        "--dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true",
+        "--dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false",
+        f"--dart-define=API_BASE_URL={ORIGIN}"],
+        cwd=source,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    files=tuple(sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()))
+    required={"index.html","main.dart.js","d1_release/d1_product_release_bootstrap.mjs",
+        "d1_release/d1_product_release_bridge.mjs","d1_release/d1_product_prf_native.mjs",
+        "d1_release/d1_admission_store.mjs","d1_release/d1_patient_journal_codec.mjs",
+        "d1_release/d1_journal_business_payload_v1.mjs","d1_release/d1_archive_candidate.mjs"}
+    assert required.issubset(files)
+    print("D1_RELEASE_COMPILE_PASS",flush=True)
+    return out,files
+
+
+def _semantics(page):
+    page.wait_for_selector("flutter-view, flt-glass-pane",timeout=60000)
+    placeholder=page.locator("flt-semantics-placeholder")
+    # Enable actual Flutter accessibility semantics, as in existing harness.
+    placeholder.wait_for(state="attached",timeout=30000)
+    placeholder.evaluate("(element) => element.click()")
+
+
+def _field(page,name):
+    field=page.get_by_role("textbox",name=name,exact=True)
+    field.wait_for(timeout=15000)
+    field.click()
+    return field
+
+
+def _fill(page,name,value):
+    _field(page,name)
+    page.keyboard.press("Control+A")
+    page.keyboard.insert_text(value)
+
+
+def _read_focused_value(page,name):
+    _field(page,name)
+    # Read only the visible editing control opened by the normal UI.
+    # Never inspect IndexedDB, a JavaScript lease, browser authenticator keys,
+    # application internals or native credential material.
+    value=page.evaluate("""() => {
+      let e=document.activeElement;
+      while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;
+      return (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) ? e.value : null;
+    }""")
+    assert isinstance(value,str) and UUID.fullmatch(value)
+    return value
+
+
+def _login(page,user,initial):
+    page.get_by_role("button",name="Sign in",exact=True).click()
+    page.get_by_text("First vault" if initial else "Existing vault",exact=True).click()
+    email=page.locator('input[data-d2-native="email"]')
+    password=page.locator('input[data-d2-native="password"]')
+    email.wait_for(timeout=15000);password.wait_for(timeout=15000)
+    email.fill(user.email);password.fill(birth.PASSWORD)
+    page.get_by_role("button",name="Sign in",exact=True).click()
+    page.get_by_text("Verified local vault",exact=True).wait_for(timeout=120000)
+
+
+def _read(page,reading_id,expected,description=None):
+    _fill(page,"Reading ID",reading_id)
+    page.get_by_role("button",name="Read",exact=True).click()
+    if expected is None:
+        page.get_by_text("No reading for this identifier.",exact=True).wait_for(timeout=15000)
+    else:
+        page.get_by_text(expected,exact=True).wait_for(timeout=15000)
+        if description is not None:
+            page.get_by_text('Description : '+description,exact=True).wait_for(timeout=15000)
+
+
+def _create(page,value,unit,expected,description=None):
+    _fill(page,"Glucose reading",value)
+    page.get_by_text(unit,exact=True).click()
+    if description is not None:
+        page.get_by_text('Optional context',exact=True).click()
+        _fill(page,'Meal description',description)
+    page.get_by_role("button",name="Save reading",exact=True).click()
+    page.get_by_text("Reading saved locally.",exact=True).wait_for(timeout=30000)
+    reading_id=_read_focused_value(page,"Reading ID")
+    _read(page,reading_id,expected,description)
+    return reading_id
+
+
+def _lock(page):
+    page.get_by_role("button",name="Lock and sign out",exact=True).click()
+    page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
+    assert page.get_by_text("Verified local vault",exact=True).count()==0
+
+
+def test_actual_product_release_ui(settings):
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+    assert os.environ.get("GITHUB_REPOSITORY")=="lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA"
+    assert os.environ.get("D1_COMMON_QA_RUNNER")=="1" and os.geteuid()!=0
+    settings.IAMINA_D1_HTTP_MODE="admission"
+    settings.IAMINA_D1_WEB_ORIGIN=ORIGIN
+    settings.IAMINA_D1_PROVISION_QUALIFICATION=True
+    settings.ALLOWED_HOSTS=[HOST]
+    settings.CORS_ALLOWED_ORIGINS=[ORIGIN]
+    assert settings.MIDDLEWARE[0]=="core.middleware.d1_http_quarantine.D1HttpQuarantineMiddleware"
+    users=_fixture_users()
+    settings.IAMINA_D1_PROVISION_QUALIFICATION=False
+    settings.IAMINA_D1_WEBAUTHN_HTTP_ENABLED=True
+    settings.IAMINA_D1_PRODUCT_INITIAL_ENABLED=True
+    settings.IAMINA_D1_PRODUCT_HTTP_ENABLED=True
+    # No rate-limit overrides, no server registration endpoint, no fake grant.
+    out,files=_build_product()
+    native=get_wsgi_application()
+    app=_compose_roles(_static_boot_application(out,files),native,files)
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version=ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(_runner_path("D1_QA_TLS_CERT"),_runner_path("D1_QA_TLS_KEY"))
+    server=make_server("127.0.0.1",8443,app,server_class=_LocalTLS,handler_class=_SecureRequest)
+    server.socket=tls.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    print("D1_RELEASE_TLS_SERVER_PASS",flush=True)
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
+            try:
+                context=browser.new_context(ignore_https_errors=False,service_workers="block",locale="en-US")
+                outside=[]
+                def guard(route):
+                    u=urlsplit(route.request.url)
+                    if (u.scheme,u.netloc)==("https",HOST):
+                        route.continue_()
+                    else:
+                        outside.append(True);route.abort()
+                context.route("**/*",guard)
+                try:
+                    page=context.new_page()
+                    cdp=context.new_cdp_session(page)
+                    cdp.send("WebAuthn.enable")
+                    try:
+                        cdp.send("WebAuthn.addVirtualAuthenticator", {"options":{
+                            "protocol":"ctap2","ctap2Version":"ctap2_1","transport":"internal",
+                            "hasResidentKey":True,"hasUserVerification":True,"isUserVerified":True,
+                            "automaticPresenceSimulation":True,"hasPrf":True}})
+                    except Exception:
+                        print("D1_RELEASE_CDP_PRF_UNAVAILABLE",flush=True)
+                        raise
+                    print("D1_RELEASE_CDP_PRF_CONFIGURED",flush=True)
+                    # A CDP configuration ACK is NOT PRF success. The normal
+                    # product must obtain and validate actual PRF from its
+                    # server-challenged assertion before showing verified vault.
+                    ids={}
+                    for user,label,initial in ((users[0],"A",True),(users[1],"B",True),(users[0],"RETURN_A",False)):
+                        statuses={}
+                        stage="NAV"
+                        def observe(r):
+                            u=urlsplit(r.url)
+                            if (u.scheme,u.netloc)==("https",HOST) and u.path.startswith("/api/v1/"):
+                                statuses.setdefault(u.path,[]).append(r.status)
+                        page.on("response",observe)
+                        try:
+                            response=page.goto(ORIGIN+"/",wait_until="load",timeout=30000)
+                            assert response is not None and response.status==200
+                            _semantics(page)
+                            stage="NATIVE_PRODUCT"
+                            _login(page,user,initial)
+                            assert statuses.get(LOGIN)==[200]
+                            if initial:
+                                assert all(statuses.get(p)==[200] for p in (EB,EF,IB,IF))
+                                assert not any(p in statuses for p in (OB,OF))
+                            else:
+                                assert all(statuses.get(p)==[200] for p in (OB,OF))
+                                assert not any(p in statuses for p in (EB,EF,IB,IF))
+                            print("D1_RELEASE_"+label+"_NATIVE_VAULT_PASS",flush=True)
+                            stage="JOURNAL"
+                            if label=="A":
+                                ids["A"]=_create(page,"7.83","mmol/L","7.83 mmol/L","Fictitious breakfast — فطور")
+                            elif label=="B":
+                                _read(page,ids["A"],None)
+                                ids["B"]=_create(page,"142","mg/dL",re.compile(r"^142(?:\.0)? mg/dL$"))
+                                assert ids["B"]!=ids["A"]
+                            else:
+                                _read(page,ids["A"],"7.83 mmol/L","Fictitious breakfast — فطور")
+                                _read(page,ids["B"],None)
+                            print("D1_RELEASE_"+label+"_JOURNAL_UI_PASS",flush=True)
+                            stage="LOCK"
+                            _lock(page)
+                            assert len(statuses.get(LOGOUT,[]))==1 and 200<=statuses[LOGOUT][0]<300
+                            assert not outside
+                            print("D1_RELEASE_"+label+"_LOCK_PASS",flush=True)
+                        except Exception as exc:
+                            kind=type(exc).__name__
+                            if kind not in {"AssertionError","TimeoutError","Error","TargetClosedError",
+                                            "TypeError","RuntimeError","DatabaseError"}:
+                                kind="OTHER"
+                            print("D1_RELEASE_FAIL_"+label+"_"+stage+"_"+kind,flush=True)
+                            raise
+                        finally:
+                            page.remove_listener("response",observe)
+                    # The CDP authenticator belongs to the page target. Never
+                    # export/re-import keys solely to claim physical reopening.
+                    page.close()
+                    assert page.is_closed()
+                    print("D1_RELEASE_PHYSICAL_TAB_REOPEN_NOT_QUALIFIED",flush=True)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+    finally:
+        server.shutdown();thread.join(timeout=5);server.server_close()
+    for user in users:
+        assert D1ProductInitialConsumption.objects.filter(owner_id=user.pk).count()==1
+        assert D1AccountBirth.objects.filter(owner_id=user.pk,provision_started=True,held=False).exists()
+    assert D1ProductInitialConsumption.objects.filter(owner_id__in=[u.pk for u in users]).count()==2
+    print("D1_RELEASE_IRREVERSIBLE_CONSUMPTION_PASS",flush=True)
+    print("D1_RELEASE_RELOAD_UI_PERSISTENCE_PASS",flush=True)
+    # Explicit scope: shown value/unit and stable UUID, isolation, lock/reload.
+    # No claim all 21 non-visible payload fields or positive tab reopen proved.
+    print("D1_RELEASE_ALL_21_FIELDS_NOT_QUALIFIED",flush=True)
