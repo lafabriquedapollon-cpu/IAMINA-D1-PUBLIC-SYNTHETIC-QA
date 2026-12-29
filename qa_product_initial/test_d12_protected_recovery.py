@@ -108,10 +108,10 @@ def _compose_dev_roles(static,native,build_files):
 
 def _build_actual_main():
     source=Path(os.environ["D1_QA_FRONTEND_ROOT"]).resolve(strict=True)
-    out=Path(os.environ["RUNNER_TEMP"])/"d1-actual-dev-main"
+    out=Path(os.environ["RUNNER_TEMP"])/"d12-pwa-n"
     assert not out.exists()
     print("D1_PHASE_COMPILE_BEGIN",flush=True)
-    subprocess.run(["flutter","build","web","--release","--no-pub",
+    build_result=subprocess.run(["flutter","build","web","--release","--no-pub",
         "--no-wasm-dry-run","--no-web-resources-cdn","--base-href=/",
         "--target=lib/main.dart",f"--output={out}",
         "--dart-define=IAMINA_D1_CUTOVER_CANDIDATE=true",
@@ -120,11 +120,14 @@ def _build_actual_main():
         "--dart-define=IAMINA_REMOTE_ACCOUNT_SIGN_IN=true",
         "--dart-define=IAMINA_REMOTE_ACCOUNT_ENROLLMENT=false",
         f"--dart-define=API_BASE_URL={ORIGIN}"],
-        cwd=source,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        cwd=source,check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    print(f"D12_PROTECTED_COMPILER_EXIT {build_result.returncode}",flush=True)
+    build_result.check_returncode()
     files=tuple(sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()))
     assert "index.html" in files and "main.dart.js" in files
     entries=[{"path":name,"bytes":(out/name).stat().st_size,"sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in files]
     digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    print(f"D12_PROTECTED_N_MANIFEST {len(files)} {digest}",flush=True)
     assert len(files)==68 and digest=="995ed58a53e3c3df75c02a84effa2ad47b79ee65e7cb18bddc5314e27c913694"
     print("D12_PROTECTED_EXACT_N_MANIFEST_PASS",flush=True)
     print("D1_PHASE_COMPILE_PASS",flush=True)
