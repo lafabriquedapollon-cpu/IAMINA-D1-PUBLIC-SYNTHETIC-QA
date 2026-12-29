@@ -56,10 +56,10 @@ jobs:
           test "$(git hash-object qa/qa_product_key_envelope/product_key_envelope.mjs)" = 9cebc46228bba8f2121cf35eafc653fdc620f63f
           test "$(git hash-object qa/qa_product_runtime/d1_product_runtime_web.dart)" = 594440579b414b16070643384b7953615405e06f
           test "$(git hash-object qa/qa_product_vault/app_lock_service.dart)" = 9da60a9937dd3bd5fd8e56ac31d6226a98aadcbb
-          test "$(git hash-object qa/qa_d12_pwa/n_minus_1/iamina_service_worker.js)" = 254d99451d554e6f61fc6a3fb8088db0d5b0ecdb
+          test "$(git hash-object qa/qa_d12_pwa/n_minus_1/iamina_service_worker.js)" = f5f953fe53404f41fa68007453c886c295710bb0
           test "$(git hash-object qa/qa_d12_pwa/n_minus_1/flutter_bootstrap.js)" = e3732d716d8f12ecd8f23a295eaae905cc8b316c
           test "$(git hash-object qa/qa_d12_pwa/n_minus_1/pubspec.yaml)" = 8d4dd9a48a987e8d81014c21ccada5eaf121abdc
-          test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 472e8dd4b18ec4ebab2b321d5a24dc0e4c016a72
+          test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 9364821724fe268499c8e1558930bc088385e833
           test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 224bc644a795ceb6657c9bfab89502b46adb9b5d
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
           test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 335c3f5f2c1b4e7f0c24ed8856cd308c13d9efc9
