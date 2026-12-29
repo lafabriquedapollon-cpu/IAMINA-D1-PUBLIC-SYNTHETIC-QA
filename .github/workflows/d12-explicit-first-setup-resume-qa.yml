@@ -1,0 +1,113 @@
+name: D12 explicit first setup resume QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: d12-explicit-first-setup-resume-qa
+  cancel-in-progress: false
+jobs:
+  postgres-proof:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iamina_phase1_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iamina_phase1_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 127.0.0.1:6389:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: amina.settings
+      SECRET_KEY: ci-qa-synthetic-not-for-production
+      DEBUG: 'True'
+      ALLOWED_HOSTS: testserver,iamina-web.example.invalid
+      CORS_ALLOWED_ORIGINS: https://iamina-web.example.invalid
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+      REDIS_URL: redis://127.0.0.1:6389/0
+      FIREBASE_CREDENTIALS_PATH: ''
+      ENABLE_FIREBASE_MIGRATION: 'False'
+      GEMINI_API_KEY: ''
+      GOOGLE_API_KEY: ''
+      GROQ_API_KEY: ''
+      OPENAI_API_KEY: ''
+      ANTHROPIC_API_KEY: ''
+      KIMI_API_KEY: ''
+      LLM_PROVIDER: fallback
+      USE_KIMI: 'False'
+      MEDICAL_PILOT_MODE: 'False'
+      LLM_MEDICAL_STREAMING: 'False'
+      NARRATION_PROTECTED_PROVIDER_SHADOW: 'False'
+      NARRATION_PROTECTED_PROVIDER_INTERNAL_LIVE: 'False'
+      ALLOW_INSULIN_ADVICE: 'False'
+      ALLOW_DIAGNOSIS: 'False'
+      D1_COMMON_QA_RUNNER: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exact composition, synthetic only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          test ! -e source/.env && test ! -e source/backend/.env
+          test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/iamina_phase1_ci
+          cp qa/qa_product_journal/0030_d1_product_setup_journal.py source/backend/core/migrations/
+          cp qa/qa_product_journal/d1_product_setup_journal.py source/backend/core/
+          cp qa/qa_product_journal/d1_product_setup_journal_model.py source/backend/core/models/d1_product_setup_journal.py
+          cp qa/qa_product_vault/d1_product_vault_status.py source/backend/core/
+          cp qa/qa_product_initial/d1_product_initial_consumption.py source/backend/core/models/
+          cp qa/qa_product_initial/0031_d1_product_initial_consumption.py source/backend/core/migrations/
+          cp qa/qa_product_initial/d1_webauthn.py source/backend/core/models/
+          cp qa/qa_product_initial/models_init.py source/backend/core/models/__init__.py
+          cp qa/qa_product_initial/d1_webauthn_identity.py source/backend/core/
+          cp qa/qa_explicit_resume/d1_product_initial_authorization.py source/backend/core/
+          cp qa/qa_explicit_resume/d1_product_initial_http.py source/backend/core/api/v1/
+          cp qa/qa_explicit_resume/d1_http_quarantine.py source/backend/core/middleware/
+          cp qa/qa_explicit_resume/urls.py source/backend/amina/
+          mkdir -p source/backend/core/tests/qualification
+          cp qa/qa_explicit_resume/test_d1_explicit_resume.py source/backend/core/tests/qualification/
+          cp qa/qa_explicit_resume/d12_qualified_constraints.txt source/backend/
+          cd source/backend
+          sha1sum -c ../../qa/qa_explicit_resume/runtime-source.sha1
+          python -m compileall -q core/d1_product_initial_authorization.py core/api/v1/d1_product_initial_http.py core/middleware/d1_http_quarantine.py amina/urls.py core/tests/qualification/test_d1_explicit_resume.py
+          echo D12_RESUME_SOURCE_PASS
+      - name: PostgreSQL exact guarded recovery proof
+        working-directory: source/backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -c d12_qualified_constraints.txt -r requirements.txt
+          python -m pip check
+          echo D12_RESUME_PG_BEGIN
+          python -m pytest -q --tb=no --disable-warnings core/tests/qualification/test_d1_explicit_resume.py
+          echo D12_RESUME_PG_PASS
