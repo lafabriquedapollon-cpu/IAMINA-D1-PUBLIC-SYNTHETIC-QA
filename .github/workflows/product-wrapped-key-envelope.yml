@@ -1,0 +1,43 @@
+name: IAMINA product wrapped record key envelope QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iamina-product-wrapped-key-envelope
+  cancel-in-progress: false
+jobs:
+  key-envelope-unit:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify exact envelope and previously qualified storage source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object qa_product_key_envelope/product_key_envelope.mjs)" = 9cebc46228bba8f2121cf35eafc653fdc620f63f
+          test "$(git hash-object qa_product_key_envelope/test_product_key_envelope.mjs)" = dbf307b4916446cce9b72b6e65021b4a2f176703
+          test "$(git hash-object qa_product_key_envelope/run_product_key_envelope.py)" = e8d25335367cd0902bc4a7ce988114851a56fedb
+          test "$(git hash-object qa_product_key_envelope/README.md)" = d4778ed844f918179bbc2d398e04f4ada0556e03
+          test "$(git hash-object qa_product_storage/product_encrypted_store.mjs)" = cfd47ed9fdeced0890ae10504c09cffa7bf3f2f2
+          node --check qa_product_key_envelope/product_key_envelope.mjs
+          node --check qa_product_key_envelope/test_product_key_envelope.mjs
+          python -B -c 'import ast,pathlib; ast.parse(pathlib.Path("qa_product_key_envelope/run_product_key_envelope.py").read_text())'
+      - name: Exact browser test dependency
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check playwright==1.65.3
+          python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
+          google-chrome --version
+      - name: Real Chrome wrapped key and tab reopen, dummy data only
+        working-directory: qa_product_key_envelope
+        run: |
+          set -euo pipefail
+          python -B run_product_key_envelope.py
