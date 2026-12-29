@@ -59,7 +59,7 @@ def uninstall(apps, schema_editor):
         birth, initial, credential, inventory, qualification, ceremony = table_names(apps, schema_editor)
         schema_editor.execute(f"LOCK TABLE {birth}, {initial}, {credential}, {inventory}, {qualification}, {ceremony} IN ACCESS EXCLUSIVE MODE")
     if (apps.get_model("core", "D1ProductInitialConsumption").objects.using(alias).exists()
-            or apps.get_model("core", "D1WebAuthnCeremony").objects.using(alias).filter(purpose="initial").exists()
+            or apps.get_model("core", "D1WebAuthnCeremony").objects.using(alias).filter(purpose__in=("initial", "unlock")).exists()
             or apps.get_model("core", "D1AccountBirth").objects.using(alias).filter(provision_started=True).exists()):
         raise RuntimeError("D1 product initial rollback refused: irreversible state exists")
     if schema_editor.connection.vendor == "postgresql":
@@ -110,7 +110,7 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=(models.Q(purpose="enroll", create_challenge__isnull=False)
                            & Exact(Length("create_challenge"), 32))
-                | models.Q(purpose__in=("assert", "reserve", "redeem", "initial"),
+                | models.Q(purpose__in=("assert", "reserve", "redeem", "initial", "unlock"),
                            create_challenge__isnull=True),
                 name="d1_wa_ceremony_purpose_valid")),
         migrations.RunPython(install, uninstall),
