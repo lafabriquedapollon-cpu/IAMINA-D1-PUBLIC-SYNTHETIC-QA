@@ -52,24 +52,28 @@ export function installProductRuntimeBridge(){
     session=s;require(current(s));
     try{
       let c=await readLocalCredential(owner);
+      console.info('D1_TRACE_LOCAL_META');
       require(current(s));
       if(c===null){
         // Missing metadata is never sufficient to authorize creation.
         // The server's one-time fresh-account path must independently allow it.
         const h=nativeHost(s);
         const provider=await prepareNewProductKeyEnvelope({trustedHost:h});
+        console.info('D1_TRACE_ENVELOPE_CREATED');
         try{
           c=h.verifiedCredential();
           require(await createInitialLocalRecord({owner,generation,credential:c,
             provider,isPending:()=>current(s)})===true);
+          console.info('D1_TRACE_LOCAL_CREATED');
         }finally{provider.lock();h.revoke();s.host=null;}
         const restored=await readLocalCredential(owner);
         require(samePublic(c,restored)&&c.credentialFingerprint===restored.credentialFingerprint);
       }
       require(current(s)&&hex(c.credentialFingerprint));
       s.credential=c;
+      console.info('D1_TRACE_META_READY');
       return JSON.stringify(Object.fromEntries(fields.map(k=>[k,c[k]])));
-    }catch(_){await close();throw refuse();}
+    }catch(_){console.info('D1_TRACE_BRIDGE_REFUSED');await close();throw refuse();}
   }
   async function acquire(encoded,owner,pending,acquisitionId){
     const s=session;
@@ -81,6 +85,7 @@ export function installProductRuntimeBridge(){
       // Secrets are not retained after starting this single verified operation.
       s.bearer=null;s.password=null;
       const provider=await openExistingProductKeyEnvelope({trustedHost:h});
+      console.info('D1_TRACE_EXISTING_ENVELOPE');
       require(current(s)&&pending()===true);
       s.provider=provider;
       const token=opaque();
@@ -111,7 +116,7 @@ export function installProductRuntimeBridge(){
       isSessionCurrent:()=>live(p)&&isSessionCurrent()===true});
     if(!live(p)||pending()!==true){await local.retire();throw refuse();}
     const lease=opaque(),record={local,p,token};
-    leases.set(lease,record);activeLease=record;return lease;
+    leases.set(lease,record);activeLease=record;console.info('D1_TRACE_LEASE_READY');return lease;
   }
   async function verifyLease(token){
     const lease=leases.get(token);
