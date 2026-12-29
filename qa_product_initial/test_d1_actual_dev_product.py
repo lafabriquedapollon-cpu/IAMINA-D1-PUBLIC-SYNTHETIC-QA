@@ -209,8 +209,8 @@ def test_actual_dev_product_ui(settings):
                             u=urlsplit(response.url)
                             if (u.scheme,u.netloc)==("https",HOST) and u.path.startswith("/api/v1/"):
                                 statuses.setdefault(u.path,[]).append(response.status)
-                                    if u.path in route_labels and 100<=response.status<=599:
-                                        print(f"D1_TRACE_HTTP_{route_labels[u.path]}_{response.status}",flush=True)
+                                if u.path in route_labels and 100<=response.status<=599:
+                                    print(f"D1_TRACE_HTTP_{route_labels[u.path]}_{response.status}",flush=True)
                         page.on("console",console)
                         page.on("response",observe_response)
                         try:
