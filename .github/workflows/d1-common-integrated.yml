@@ -165,10 +165,22 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -ne 0
           python -m pip install playwright==1.65.3
+          echo D1_BROWSER_PREFLIGHT_IMAGE_PIN_BEGIN
+          test "${ImageOS:-}" = ubuntu24
+          test "${ImageVersion:-}" = 20261129.29.1
+          echo D1_BROWSER_PREFLIGHT_IMAGE_PIN_PASS
+          echo D1_BROWSER_PREFLIGHT_CHROME_PACKAGE_PIN_BEGIN
           test -x /opt/google/chrome/chrome
-          test "$(/opt/google/chrome/chrome --version)" = "Google Chrome 158.0.8127.88"
-          ldconfig -p | grep -F libatomic.so.1 > /dev/null
+          test "$(dpkg-query -W -f='${Status}' google-chrome-stable)" = "install ok installed"
+          package_version="$(dpkg-query -W -f='${Version}' google-chrome-stable)"
+          test "${package_version%%-*}" = "158.0.8127.88"
           echo D1_BROWSER_PREFLIGHT_CHROME_PACKAGE_PIN_PASS
+          echo D1_BROWSER_PREFLIGHT_CHROME_PRODUCT_VERSION_BEGIN
+          test "$(/opt/google/chrome/chrome --product-version)" = "158.0.8127.88"
+          echo D1_BROWSER_PREFLIGHT_CHROME_PRODUCT_VERSION_PASS
+          echo D1_BROWSER_PREFLIGHT_LIBATOMIC_BEGIN
+          ldconfig -p | grep -F libatomic.so.1 > /dev/null
+          echo D1_BROWSER_PREFLIGHT_LIBATOMIC_PASS
           timeout 60s python - <<'PY'
           import importlib.metadata
           from playwright.sync_api import sync_playwright
