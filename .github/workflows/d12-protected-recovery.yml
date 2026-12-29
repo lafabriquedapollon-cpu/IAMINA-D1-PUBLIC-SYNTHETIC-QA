@@ -109,7 +109,7 @@ jobs:
           test "$(git hash-object qa/qa_product_initial/main.dart)" = 6f473faaf21709e89e0245c3c09232c41f535c33
           test "$(git hash-object qa/qa_product_initial/product_runtime_bootstrap.mjs)" = 720f8aa181d320c0c9c9539a4b8b38986d5b83be
           test "$(git hash-object qa/qa_product_initial/index.html)" = 96a3f66b87c32b7661d584b2be971d1f2453f427
-          test "$(git hash-object qa/qa_product_initial/test_d12_protected_recovery.py)" = 3e1bbdcdeb191c6ed8d951f6c12a12b39e5d4d7a
+          test "$(git hash-object qa/qa_product_initial/test_d12_protected_recovery.py)" = 8a2da114aeae166e340ac2b1fff8faec143bea62
           test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 6bdb1725b0f1147c80470594fa52ef72bc589967
           test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 9364821724fe268499c8e1558930bc088385e833
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
@@ -335,7 +335,7 @@ jobs:
           trace_fail=r"D1_TRACE_FAIL_(NAV|SUBMIT|LOCAL_PROOF|LOCAL_MARKER|HTTP_RESULTS|DB_RESULT|LOCK|OFFLINE_DENY)_(AssertionError|TimeoutError|Error|TargetClosedError|TypeError|RuntimeError|DatabaseError|OTHER)"
           for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines():
               line=line.strip()
-              if line in {"D1_TRACE_"+name for name in trace_names} or re.fullmatch(trace_http,line) or re.fullmatch(trace_fail,line) or re.fullmatch(r"D12_PROTECTED_COMPILER_EXIT -?[0-9]+",line) or re.fullmatch(r"D12_PROTECTED_N_MANIFEST [0-9]+ [0-9a-f]{64}",line):
+              if line in {"D1_TRACE_"+name for name in trace_names} or re.fullmatch(trace_http,line) or re.fullmatch(trace_fail,line) or re.fullmatch(r"D12_PROTECTED_COMPILER_EXIT -?[0-9]+",line) or re.fullmatch(r"D12_PROTECTED_N_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_OFFLINE_RELOAD_STATUS [0-9]+",line) or re.fullmatch(r"D12_OFFLINE_NETWORK_FLAG (OFFLINE|ONLINE_OR_UNKNOWN)",line) or re.fullmatch(r"D12_OFFLINE_PROTECTED_UI [0-9]+ [0-9]+",line) or line in {"D12_OFFLINE_FLUTTER_VIEW_PASS","D12_OFFLINE_GUEST_SIGN_IN_PASS"}:
                   print(line)
 
           if sys.argv[2]=="0" and not exact.issubset(actual):
