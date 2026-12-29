@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
-          echo 'af7fabb34ebcc427beb24761810d4cea23e7088d6325f89415d4e94881a32887  qa/qa_common/manifest.sha256' | sha256sum -c -
+          echo '65d1f2af12868d752ff2dea16810462d5d4bd9b2ffd55b2b462778e95681d3f0  qa/qa_common/manifest.sha256' | sha256sum -c -
           test "$(wc -l < qa/qa_common/manifest.sha256)" -eq 22
           (cd qa/qa_common && sha256sum -c manifest.sha256)
           test ! -e source/backend/core/tests/d1_native_receipt_independent.py
@@ -311,9 +311,20 @@ jobs:
                   "TLS_BIND","TLS_WRAP","TLS_THREAD_START","BROWSER_BOOT",
                   "PLAYWRIGHT_START","CHROMIUM_SANDBOX_LAUNCH","CHROMIUM_CONTEXT",
                   "CHROMIUM_PAGE","CDP_SESSION","CDP_WEBAUTHN_ENABLE","CDP_PRF_AUTHENTICATOR",
+                  "DOCUMENT_HTTPS","DOCUMENT_ORIGIN","DART_FUNCTION","LOADER","ENGINE","RUNAPP",
+                  "DART_ENTRY","DART_BINDING","DART_GUARD","DART_EXPORT",
                   "NATIVE_LOGIN","NATIVE_ENROLL","NATIVE_RECEIPT","PRF_PROVISION",
                   "PRF_INSPECT","PRECOMMIT","PORT","RUNTIME","POST_TERMINAL"}
           allowed={f"D1_PHASE_{stage}_{state}" for stage in stages for state in ("BEGIN","PASS")}
+          names=("Error","TypeError","ReferenceError","SyntaxError","SecurityError","NetworkError",
+                 "AbortError","CompileError","LinkError","RuntimeError","OTHER")
+          allowed.update(f"D1_BOOT_CATEGORY_{stage}_{name}" for stage in ("LOADER","ENGINE","RUNAPP")
+                         for name in names)
+          allowed.update({"D1_BOOT_CATEGORY_PAGE_ERROR","D1_BOOT_CATEGORY_NAV_TIMEOUT",
+                          "D1_BOOT_CATEGORY_NAV_ERROR","D1_BOOT_CATEGORY_DOC_HTTP_200",
+                          "D1_BOOT_CATEGORY_DOC_HTTP_OTHER","D1_BOOT_CATEGORY_BOOTSTRAP_HTTP_200",
+                          "D1_BOOT_CATEGORY_BOOTSTRAP_HTTP_OTHER","D1_BOOT_CATEGORY_MAIN_HTTP_200",
+                          "D1_BOOT_CATEGORY_MAIN_HTTP_OTHER"})
           markers=[line.strip() for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
                    if line.strip() in allowed]
           for marker in markers:

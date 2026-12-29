@@ -89,11 +89,19 @@ Future<JSString> _runOwner(JSString emailValue,JSString passwordValue,
 }
 
 void main() {
+  print('D1_PHASE_DART_ENTRY_BEGIN');
+  print('D1_PHASE_DART_BINDING_BEGIN');
   WidgetsFlutterBinding.ensureInitialized();
+  print('D1_PHASE_DART_BINDING_PASS');
+  print('D1_PHASE_DART_GUARD_BEGIN');
   _require(_qa && kD1CutoverCandidate && !kFirebaseMigrationEnabled &&
       Uri.base.origin==_origin && kAuthBaseUrl==_origin);
+  print('D1_PHASE_DART_GUARD_PASS');
+  print('D1_PHASE_DART_EXPORT_BEGIN');
   _run=((JSString email,JSString password,JSNumber owner,JSBoolean fresh)=>
       _runOwner(email,password,owner,fresh).toJS).toJS;
+  print('D1_PHASE_DART_EXPORT_PASS');
+  print('D1_PHASE_DART_ENTRY_PASS');
   runApp(const Directionality(textDirection:TextDirection.ltr,
     child:Center(child:Text('IAMINA isolated synthetic QA runtime'))));
 }

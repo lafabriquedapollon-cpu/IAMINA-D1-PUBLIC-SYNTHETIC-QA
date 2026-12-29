@@ -72,6 +72,15 @@ def _build_frontend(authority):
     pin=hashlib.sha256(key).hexdigest()
     # The ephemeral host key pin is injected into this one QA compilation,
     # not accepted from a browser request and never a product trust root.
+    # QA-only loader observation: preserve product renderer selection and tail.
+    bootstrap=source/"web/flutter_bootstrap.js"
+    original=bootstrap.read_text(encoding="utf-8")
+    original_load="if (IAMINA_APPLE_WEBKIT) {\n  _flutter.loader.load({config: {canvasKitForceCpuOnly: true}});\n} else {\n  _flutter.loader.load();\n}"
+    observed_load="const d1BootConfig = IAMINA_APPLE_WEBKIT ? {canvasKitForceCpuOnly: true} : {};\nconst d1BootMark = (stage, state) => console.log('D1_PHASE_' + stage + '_' + state);\nconst d1BootFail = (stage, error) => {\n  const names = ['Error','TypeError','ReferenceError','SyntaxError','SecurityError',\n    'NetworkError','AbortError','CompileError','LinkError','RuntimeError'];\n  const name = names.includes(error?.name) ? error.name : 'OTHER';\n  console.log('D1_BOOT_CATEGORY_' + stage + '_' + name);\n};\nd1BootMark('LOADER','BEGIN');\ntry {\n  Promise.resolve(_flutter.loader.load({\n    config:d1BootConfig,\n    onEntrypointLoaded:async initializer => {\n      d1BootMark('LOADER','PASS');\n      d1BootMark('ENGINE','BEGIN');\n      let runner;\n      try {\n        runner=await initializer.initializeEngine(d1BootConfig);\n        d1BootMark('ENGINE','PASS');\n      } catch(error) { d1BootFail('ENGINE',error); throw error; }\n      d1BootMark('RUNAPP','BEGIN');\n      try { await runner.runApp(); d1BootMark('RUNAPP','PASS'); }\n      catch(error) { d1BootFail('RUNAPP',error); throw error; }\n    }\n  })).catch(error => {d1BootFail('LOADER',error); throw error;});\n} catch(error) { d1BootFail('LOADER',error); throw error; }"
+    assert original.count(original_load)==1
+    observed=original.replace(original_load,observed_load)
+    assert observed.replace(observed_load,original_load)==original
+    bootstrap.write_text(observed,encoding="utf-8")
     print("D1_PHASE_COMPILE_BEGIN",flush=True)
     subprocess.run(["flutter","build","web","--release","--no-pub",
         "--no-wasm-dry-run","--no-web-resources-cdn","--base-href=/",

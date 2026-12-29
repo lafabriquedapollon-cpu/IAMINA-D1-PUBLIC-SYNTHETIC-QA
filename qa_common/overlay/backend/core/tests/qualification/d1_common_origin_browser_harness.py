@@ -235,11 +235,39 @@ def run_integrated_common_qa(*, entry_url, authority, native_public_key,
                       "D1_PHASE_PRF_PROVISION_PASS","D1_PHASE_PRF_INSPECT_BEGIN",
                       "D1_PHASE_PRF_INSPECT_PASS","D1_PHASE_PORT_BEGIN","D1_PHASE_PORT_PASS",
                       "D1_PHASE_RUNTIME_BEGIN","D1_PHASE_RUNTIME_PASS"}
+                    boot_stages=("LOADER","ENGINE","RUNAPP","DART_ENTRY","DART_BINDING","DART_GUARD","DART_EXPORT")
+                    allowed.update(f"D1_PHASE_{stage}_{state}" for stage in boot_stages
+                                   for state in ("BEGIN","PASS"))
+                    names=("Error","TypeError","ReferenceError","SyntaxError","SecurityError",
+                           "NetworkError","AbortError","CompileError","LinkError","RuntimeError","OTHER")
+                    allowed.update(f"D1_BOOT_CATEGORY_{stage}_{name}" for stage in ("LOADER","ENGINE","RUNAPP")
+                                   for name in names)
                     page.on("console",lambda msg: print(msg.text,flush=True)
                             if msg.text in allowed else None)
-                    page.goto(entry_url,wait_until="load")
+                    page.on("pageerror",lambda error: print("D1_BOOT_CATEGORY_PAGE_ERROR",flush=True))
+                    def observe_response(response):
+                        u=urlsplit(response.url)
+                        roles={"/flutter_bootstrap.js":"BOOTSTRAP","/main.dart.js":"MAIN"}
+                        if u.scheme=="https" and u.netloc=="iamina-web.example.invalid" and u.path in roles:
+                            print("D1_BOOT_CATEGORY_"+roles[u.path]+("_HTTP_200" if response.status==200
+                                  else "_HTTP_OTHER"),flush=True)
+                    page.on("response",observe_response)
+                    print("D1_PHASE_DOCUMENT_HTTPS_BEGIN",flush=True)
+                    try:
+                        response=page.goto(entry_url,wait_until="load")
+                    except Exception as error:
+                        print("D1_BOOT_CATEGORY_NAV_TIMEOUT" if "timeout" in type(error).__name__.lower()
+                              else "D1_BOOT_CATEGORY_NAV_ERROR",flush=True)
+                        raise
+                    print("D1_BOOT_CATEGORY_DOC_HTTP_200" if response is not None and response.status==200
+                          else "D1_BOOT_CATEGORY_DOC_HTTP_OTHER",flush=True)
+                    print("D1_PHASE_DOCUMENT_HTTPS_PASS",flush=True)
+                    print("D1_PHASE_DOCUMENT_ORIGIN_BEGIN",flush=True)
                     require(page.evaluate("location.origin")==ORIGIN)
+                    print("D1_PHASE_DOCUMENT_ORIGIN_PASS",flush=True)
+                    print("D1_PHASE_DART_FUNCTION_BEGIN",flush=True)
                     page.wait_for_function("typeof window.iaminaD1CommonQaRun==='function'",timeout=30000)
+                    print("D1_PHASE_DART_FUNCTION_PASS",flush=True)
                     print("D1_PHASE_BROWSER_BOOT_PASS",flush=True)
                     bindings=CommonQaHostBindings(page=page,fixture_authority=authority,
                         native_public_key=native_public_key,transport=transport)
