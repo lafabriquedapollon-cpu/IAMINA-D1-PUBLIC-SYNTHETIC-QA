@@ -82,7 +82,7 @@ const matches=(f,lease)=>fenceValid(f)&&f!==null&&f.active===true&&
 export async function openExistingLocalLease({owner,generation,credential,provider,acquisitionId,isPending,isSessionCurrent}){
   require(ownerOk(owner)&&metadataOk(credential)&&hex(acquisitionId)&&isPending()===true);
   const ctx=providerContext(provider,owner,generation);
-  let lease=null,retired=false;
+  let lease=null,retired=false,retirement=null;
   try{
     const key=await ctx.begin();
     const item=await store.transaction(owner,false,row=>{
@@ -102,34 +102,36 @@ export async function openExistingLocalLease({owner,generation,credential,provid
       return Object.freeze(next);
     });
     ctx.current();require(isPending()===true);
-    async function current(){
-      if(retired||!isSessionCurrent())return false;
+    async function current(sessionOnly=false){
+      const live=()=>!retired&&(isSessionCurrent()===true||(!sessionOnly&&isPending()===true));
+      if(!live())return false;
       try{
         ctx.current();
         const ok=await store.transaction(owner,false,(row,fence,tx,ownerFence)=>{
           ctx.current();return validRow(row,owner,credential)&&matches(fence,lease)&&matches(ownerFence,lease);
         });
-        ctx.current();return ok&&isSessionCurrent()===true&&!retired;
+        ctx.current();return ok&&live();
       }catch(_){return false;}
     }
     async function readRecord(id){
-      require((id==='local-vault-proof'||idOk(id))&&await current());
+      require((id==='local-vault-proof'||idOk(id))&&await current(true));
       const item=await store.transaction(owner,false,(row,fence,tx,ownerFence)=>{
         ctx.current();require(isSessionCurrent()===true&&validRow(row,owner,credential)&&
           matches(fence,lease)&&matches(ownerFence,lease));
         return id==='local-vault-proof'?row.sentinel:(row.records[id]??null);
       });
-      if(item===null){require(await current());return null;}
+      if(item===null){require(await current(true));return null;}
       const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:item.iv,
         additionalData:aad(owner,credential,id==='local-vault-proof'?'sentinel':id),tagLength:128},
         key,item.cipher));
-      try{require(await current());return decoder.decode(bytes);}finally{bytes.fill(0);}
+      try{require(await current(true));return decoder.decode(bytes);}finally{bytes.fill(0);}
     }
     async function retire(){
-      if(retired)return true;
+      if(retirement!==null)return retirement;
       retired=true;ctx.lock();
-      // Stale retirement may never retire a successor.
-      await store.transaction(owner,true,(row,fence,tx,ownerFence)=>{
+      // Stale retirement may never retire a successor. Failed durability
+      // remains a failure; a later retry still performs the transaction.
+      retirement=store.transaction(owner,true,(row,fence,tx,ownerFence)=>{
         require(fenceValid(fence));
         if(matches(fence,lease)&&matches(ownerFence,lease)){
           const inactive={...fence,active:false};
@@ -137,7 +139,8 @@ export async function openExistingLocalLease({owner,generation,credential,provid
         }
         return true;
       });
-      return true;
+      try{return await retirement;}
+      catch(error){retirement=null;throw error;}
     }
     return Object.freeze({current,readRecord,retire});
   }catch(_){
