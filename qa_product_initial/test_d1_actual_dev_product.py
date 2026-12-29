@@ -252,9 +252,6 @@ def test_actual_dev_product_ui(settings):
                                     one(path)
                             else:
                                 assert not any("initial/" in path or "enroll/" in path for path in statuses)
-                            stage="DB_RESULT"
-                            assert D1ProductInitialConsumption.objects.filter(owner_id=user.pk).count()==1
-                            assert D1AccountBirth.objects.filter(owner_id=user.pk,provision_started=True,held=False).exists()
                             stage="LOCK"
                             page.get_by_role("button",name="Lock and sign out",exact=True).click()
                             page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
@@ -275,8 +272,6 @@ def test_actual_dev_product_ui(settings):
                             page.remove_listener("response",observe_response)
                     # Document reload/new navigation kept the same legitimate virtual
                     # authenticator target without reading/exporting private keys.
-                    assert D1ProductInitialConsumption.objects.filter(owner_id__in=[u.pk for u in users]).count()==2
-                    print("D1_PRODUCT_E2E_IRREVERSIBLE_CONSUMPTION_PASS",flush=True)
                     page.close()
                     assert page.is_closed()
                     # We deliberately do not transfer authenticator keys across
@@ -291,4 +286,12 @@ def test_actual_dev_product_ui(settings):
         server.shutdown()
         thread.join(timeout=5)
         server.server_close()
+    # Playwright's sync API maintains an active asyncio loop on this thread.
+    # Verify the same actual DB only after its context has closed, without
+    # weakening Django's async-safety protection or any runtime assertion.
+    for user in users:
+        assert D1ProductInitialConsumption.objects.filter(owner_id=user.pk).count()==1
+        assert D1AccountBirth.objects.filter(owner_id=user.pk,provision_started=True,held=False).exists()
+    assert D1ProductInitialConsumption.objects.filter(owner_id__in=[u.pk for u in users]).count()==2
+    print("D1_PRODUCT_E2E_IRREVERSIBLE_CONSUMPTION_PASS",flush=True)
     print("D1_PRODUCT_E2E_RELOAD_PASS",flush=True)
