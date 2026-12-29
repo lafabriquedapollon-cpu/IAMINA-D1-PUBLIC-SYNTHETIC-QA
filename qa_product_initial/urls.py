@@ -16,6 +16,7 @@ urlpatterns = [
     path('api/v1/d1/webauthn/assert/finish', d1_webauthn.assert_finish),
     path('api/v1/d1/session/begin', d1_session_begin),
     path('api/v1/d1/session/finish', d1_session_finish),
+    path('api/v1/d1/product/initial/prepare', d1_product_initial_http.prepare),
     path('api/v1/d1/product/initial/begin', d1_product_initial_http.begin),
     path('api/v1/d1/product/initial/consume', d1_product_initial_http.consume),
     path('api/', api.urls),
