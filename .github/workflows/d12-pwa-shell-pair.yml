@@ -62,7 +62,7 @@ jobs:
           test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 472e8dd4b18ec4ebab2b321d5a24dc0e4c016a72
           test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 224bc644a795ceb6657c9bfab89502b46adb9b5d
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
-          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 7d22f120a6a5a8796ef36ff853a1a3e014f29b6a
+          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 335c3f5f2c1b4e7f0c24ed8856cd308c13d9efc9
           cp qa/qa_product_initial/main.dart source/frontend/lib/main.dart
           cp qa/qa_product_initial/d2_guest_entry.dart source/frontend/lib/features/navigation/
           cp qa/qa_product_initial/d1_dev_qa_signin.dart source/frontend/lib/services/
@@ -222,6 +222,9 @@ jobs:
               line=line.strip()
               if line in required or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N)_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N)_KEY (index.html|main.dart.js|manifest.json|iamina_service_worker.js|product_runtime_bridge.mjs) [0-9a-f]{64}",line) or re.fullmatch(r"D12_PWA_FAILED (AssertionError|TimeoutError|CalledProcessError|Error|OSError|RuntimeError|ValueError|OTHER)",line):
                   print(line);actual.add(line)
+              elif re.fullmatch(r"D12_(STATIC_BUILD_PATH|STATIC_REQUEST_FAILED|STARTUP_CACHE_MISSING) /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line):
+                  print(line)
+
           if sys.argv[2]=="0" and not required.issubset(actual):
               raise SystemExit("D12_SHELL_MARKER_MISSING")
           PY
