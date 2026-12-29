@@ -20,7 +20,7 @@ from playwright.sync_api import sync_playwright
 
 ORIGIN="https://iamina-web.example.invalid"
 HOST="iamina-web.example.invalid"
-RELEASES=(("n_minus_1","0.1.1+3"),("n","0.1.1+4"))
+RELEASES=(("n_minus_1","0.1.1+3"),("n","0.1.1+4"),("restore","0.1.1+5"))
 MODULES=("product_runtime_bootstrap.mjs","product_runtime_bridge.mjs","product_native_prf_host.mjs",
          "product_local_durability.mjs","product_admission_store.mjs","product_key_envelope.mjs",
          "d1_webauthn_http.mjs")
@@ -76,6 +76,8 @@ def build_pair():
         entries=[{"path":name,"bytes":(out/name).stat().st_size,
                   "sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()} for name in files]
         digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        if label=="n_minus_1": assert digest=="bf1267a85f58ce9443f3551574e9137eb43c0577a4b762dd15456d6ca70c8206"
+        if label=="n": assert digest=="626ed175aa6095088a37d716584945b1f805bb7eaf28f15803aeb0d6cd85ec17"
         # Only aggregate and key static hashes, not files or data, are emitted.
         print(f"D12_BUILD_{label.upper()}_MANIFEST {len(files)} {digest}",flush=True)
         for name in ("index.html","main.dart.js","manifest.json","iamina_service_worker.js","product_runtime_bridge.mjs"):
@@ -91,6 +93,26 @@ def build_pair():
     for name in (*MODULES,"index.html","manifest.json"):
         assert (a/name).read_bytes()==(b/name).read_bytes()
     print("D12_PAIR_PRODUCT_ASSETS_IDENTICAL",flush=True)
+    restored,restored_paths=pair["restore"]
+    baseline_paths=pair["n_minus_1"][1]
+    assert baseline_paths==restored_paths
+    metadata={".last_build_id","flutter_bootstrap.js","iamina_service_worker.js","version.json"}
+    payload=sorted(baseline_paths-metadata)
+    entries=[]
+    for name in payload:
+        original=(a/name).read_bytes();new=(restored/name).read_bytes()
+        assert original==new
+        entries.append({"path":name,"bytes":len(original),"sha256":hashlib.sha256(original).hexdigest()})
+    for name in ("flutter_bootstrap.js","iamina_service_worker.js"):
+        old=(a/name).read_bytes();new=(restored/name).read_bytes()
+        assert old.count(b"0.1.1+3")==1 and new==old.replace(b"0.1.1+3",b"0.1.1+5")
+    base_version=json.loads((a/"version.json").read_text())
+    restore_version=json.loads((restored/"version.json").read_text())
+    assert str(base_version["build_number"])=="3" and str(restore_version["build_number"])=="5"
+    assert {k:v for k,v in base_version.items() if k!="build_number"}=={k:v for k,v in restore_version.items() if k!="build_number"}
+    digest=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    print(f"D12_RESTORE_BASELINE_PAYLOAD_EXACT {len(payload)} {digest}",flush=True)
+    print("D12_RESTORE_FRESH_ENVELOPE_ONLY",flush=True)
     return pair
 
 
@@ -153,7 +175,7 @@ def wait_uncontrolled_activation(context,version):
     while time.monotonic()<deadline:
         matching=[w for w in context.service_workers
                   if w.url.startswith(ORIGIN+"/iamina_service_worker.js?")
-                  and parse_qs(urlsplit(w.url).query).get("release") in [["0.1.1+3"],["0.1.1+4"]]]
+                  and parse_qs(urlsplit(w.url).query).get("release") in [["0.1.1+3"],["0.1.1+4"],["0.1.1+5"]]]
         for worker in matching:
             try:
                 state=worker.evaluate("""async ()=>{
@@ -166,7 +188,7 @@ def wait_uncontrolled_activation(context,version):
             except Exception:
                 continue
             def label(value):
-                return {"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR",None:"NONE"}.get(value,"OTHER")
+                return {"0.1.1+3":"BASELINE","0.1.1+4":"SUCCESSOR","0.1.1+5":"RESTORE",None:"NONE"}.get(value,"OTHER")
             observed=(label(state["release"]),label(state["waiting"]),int(bool(state["activated"])),state["clients"])
             if observed not in seen:
                 seen.add(observed)
@@ -278,19 +300,19 @@ def test_d12_actual_pwa_shell_pair():
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+4",True)
                     print("D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",flush=True)
-                    context.set_offline(False);select("n_minus_1")
+                    context.set_offline(False);select("restore")
                     response=page.reload(wait_until="load",timeout=60000)
                     assert response and response.status==200
-                    wait_waiting(page,"0.1.1+3")
-                    print("D12_PWA_ROLLBACK_WAITING",flush=True)
+                    wait_waiting(page,"0.1.1+5")
+                    print("D12_PWA_RESTORE_WAITING",flush=True)
                     page.close()
-                    wait_uncontrolled_activation(context,"0.1.1+3")
-                    print("D12_PWA_ROLLBACK_NATURAL_ACTIVATION_ZERO_CLIENTS",flush=True)
-                    page=open_shell(context,"0.1.1+3")
-                    print("D12_PWA_ROLLBACK_ACTIVE",flush=True)
+                    wait_uncontrolled_activation(context,"0.1.1+5")
+                    print("D12_PWA_RESTORE_NATURAL_ACTIVATION_ZERO_CLIENTS",flush=True)
+                    page=open_shell(context,"0.1.1+5")
+                    print("D12_PWA_RESTORE_ACTIVE",flush=True)
                     context.set_offline(True)
-                    page.close();page=open_shell(context,"0.1.1+3",True)
-                    print("D12_PWA_ROLLBACK_OFFLINE_TAB_REOPEN",flush=True)
+                    page.close();page=open_shell(context,"0.1.1+5",True)
+                    print("D12_PWA_RESTORE_OFFLINE_TAB_REOPEN",flush=True)
                     assert not outside and not api
                     print("D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS",flush=True)
                     page.close()
@@ -298,7 +320,7 @@ def test_d12_actual_pwa_shell_pair():
             finally:browser.close()
     finally:
         server.shutdown();thread.join(timeout=5);server.server_close()
-    print("D12_PWA_SHELL_CORE_PAIR_PASS",flush=True)
+    print("D12_PWA_SHELL_VERSIONED_RESTORATION_PASS",flush=True)
     print("D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED",flush=True)
 
 
