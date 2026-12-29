@@ -190,14 +190,27 @@ def test_actual_dev_product_ui(settings):
                         seen=set()
                         marker=f"D1_DEV_PRODUCT_{label}_LOCAL_READ_PASS"
                         locked=f"D1_DEV_PRODUCT_{label}_LOCK_PASS"
+                        stage="NAV"
+                        trace_markers={"D1_TRACE_AUTH_OK","D1_TRACE_PREPARE_START","D1_TRACE_PREPARE_OK","D1_TRACE_ENROLL_OK",
+                            "D1_TRACE_NATIVE_BEGIN_OK","D1_TRACE_PRF_OK","D1_TRACE_NATIVE_VERIFY_OK","D1_TRACE_NATIVE_REFUSED",
+                            "D1_TRACE_LOCAL_META","D1_TRACE_ENVELOPE_CREATED","D1_TRACE_LOCAL_CREATED","D1_TRACE_META_READY",
+                            "D1_TRACE_EXISTING_ENVELOPE","D1_TRACE_LEASE_READY","D1_TRACE_RUNTIME_OPEN","D1_TRACE_RUNTIME_READ",
+                            "D1_TRACE_DART_REFUSED","D1_TRACE_BRIDGE_REFUSED"}
+                        route_labels={"/api/v1/auth/login":"LOGIN","/api/v1/auth/logout":"LOGOUT",
+                            "/api/v1/d1/product/initial/prepare":"PREPARE","/api/v1/d1/webauthn/enroll/begin":"ENROLL_BEGIN",
+                            "/api/v1/d1/webauthn/enroll/finish":"ENROLL_FINISH",
+                            "/api/v1/d1/product/initial/begin":"INITIAL_BEGIN","/api/v1/d1/product/initial/consume":"INITIAL_CONSUME",
+                            "/api/v1/d1/product/existing/begin":"EXISTING_BEGIN","/api/v1/d1/product/existing/verify":"EXISTING_VERIFY"}
                         def console(msg):
-                            if msg.text in (marker,locked):
+                            if msg.text in (marker,locked) or msg.text in trace_markers:
                                 seen.add(msg.text)
                                 print(msg.text,flush=True)
                         def observe_response(response):
                             u=urlsplit(response.url)
                             if (u.scheme,u.netloc)==("https",HOST) and u.path.startswith("/api/v1/"):
                                 statuses.setdefault(u.path,[]).append(response.status)
+                                    if u.path in route_labels and 100<=response.status<=599:
+                                        print(f"D1_TRACE_HTTP_{route_labels[u.path]}_{response.status}",flush=True)
                         page.on("console",console)
                         page.on("response",observe_response)
                         try:
@@ -217,11 +230,16 @@ def test_actual_dev_product_ui(settings):
                             password.wait_for(timeout=15000)
                             email.fill(user.email);password.fill(birth.PASSWORD)
                             print("D1_PHASE_DEV_FORM_PASS",flush=True)
+                            stage="SUBMIT"
                             sign.click()
+                            print("D1_TRACE_SUBMIT_CLICKED",flush=True)
+                            stage="LOCAL_PROOF"
                             page.get_by_text("Local vault verified.",exact=True).wait_for(timeout=120000)
+                            stage="LOCAL_MARKER"
                             assert marker in seen
                             def one(path):
                                 assert statuses.get(path)==[200], path
+                            stage="HTTP_RESULTS"
                             one("/api/v1/auth/login")
                             one("/api/v1/d1/product/existing/begin")
                             one("/api/v1/d1/product/existing/verify")
@@ -234,8 +252,10 @@ def test_actual_dev_product_ui(settings):
                                     one(path)
                             else:
                                 assert not any("initial/" in path or "enroll/" in path for path in statuses)
+                            stage="DB_RESULT"
                             assert D1ProductInitialConsumption.objects.filter(owner_id=user.pk).count()==1
                             assert D1AccountBirth.objects.filter(owner_id=user.pk,provision_started=True,held=False).exists()
+                            stage="LOCK"
                             page.get_by_role("button",name="Lock and sign out",exact=True).click()
                             page.get_by_role("button",name="Sign in",exact=True).wait_for(timeout=30000)
                             assert locked in seen
@@ -244,6 +264,12 @@ def test_actual_dev_product_ui(settings):
                             assert not outside
                             print(f"D1_PRODUCT_E2E_{phase}_LOCAL_READ_LOCK_PASS",flush=True)
                             if phase=="A":first_done=time.monotonic()
+                        except Exception as exc:
+                            kind=type(exc).__name__
+                            if kind not in {"AssertionError","TimeoutError","Error","TargetClosedError","TypeError","RuntimeError","DatabaseError"}:
+                                kind="OTHER"
+                            print(f"D1_TRACE_FAIL_{stage}_{kind}",flush=True)
+                            raise
                         finally:
                             page.remove_listener("console",console)
                             page.remove_listener("response",observe_response)
