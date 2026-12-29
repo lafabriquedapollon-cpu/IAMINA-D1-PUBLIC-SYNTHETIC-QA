@@ -10,9 +10,10 @@ import shutil
 import ssl
 import subprocess
 import threading
+import time
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 
 from playwright.sync_api import sync_playwright
@@ -143,6 +144,31 @@ def wait_waiting(page,version):
     }""",arg=version,timeout=90000)
 
 
+def wait_uncontrolled_activation(context,version):
+    # Same natural lifecycle as historical P5 qualification; no takeover,
+    # skipWaiting, unregister, forced update or storage clearing.
+    assert not context.pages
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        matching=[w for w in context.service_workers
+                  if w.url.startswith(ORIGIN+"/iamina_service_worker.js?")
+                  and parse_qs(urlsplit(w.url).query).get("release")==[version]]
+        for worker in matching:
+            try:
+                state=worker.evaluate("""async ()=>{
+                  const active=self.registration.active;
+                  return {release:active?new URL(active.scriptURL).searchParams.get('release'):null,
+                    activated:active?.state==='activated',
+                    clients:(await self.clients.matchAll({type:'window',includeUncontrolled:true})).length};
+                }""")
+            except Exception:
+                continue
+            if state["release"]==version and state["activated"] and state["clients"]==0:
+                return
+        time.sleep(.25)
+    raise TimeoutError("natural activation with zero guest tabs not observed")
+
+
 def test_d12_actual_pwa_shell_pair():
     assert os.environ.get("GITHUB_ACTIONS")=="true"
     assert os.environ.get("GITHUB_REPOSITORY")=="lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA"
@@ -236,7 +262,10 @@ def test_d12_actual_pwa_shell_pair():
                     assert response and response.status==200
                     wait_waiting(page,"0.1.1+4")
                     print("D12_PWA_SUCCESSOR_WAITING",flush=True)
-                    page.close();page=open_shell(context,"0.1.1+4")
+                    page.close()
+                    wait_uncontrolled_activation(context,"0.1.1+4")
+                    print("D12_PWA_SUCCESSOR_NATURAL_ACTIVATION_ZERO_CLIENTS",flush=True)
+                    page=open_shell(context,"0.1.1+4")
                     print("D12_PWA_SUCCESSOR_ACTIVE",flush=True)
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+4",True)
@@ -246,7 +275,10 @@ def test_d12_actual_pwa_shell_pair():
                     assert response and response.status==200
                     wait_waiting(page,"0.1.1+3")
                     print("D12_PWA_ROLLBACK_WAITING",flush=True)
-                    page.close();page=open_shell(context,"0.1.1+3")
+                    page.close()
+                    wait_uncontrolled_activation(context,"0.1.1+3")
+                    print("D12_PWA_ROLLBACK_NATURAL_ACTIVATION_ZERO_CLIENTS",flush=True)
+                    page=open_shell(context,"0.1.1+3")
                     print("D12_PWA_ROLLBACK_ACTIVE",flush=True)
                     context.set_offline(True)
                     page.close();page=open_shell(context,"0.1.1+3",True)
