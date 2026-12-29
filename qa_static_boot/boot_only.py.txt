@@ -1,0 +1,113 @@
+
+# Separate, non-authorizing static frontend boot qualification.
+# It does not mount Django, any QA authority route, or an admission endpoint.
+def _static_boot_application(build_root, build_files):
+    from mimetypes import guess_type
+    root=build_root.resolve(strict=True)
+    allow={"/"+name for name in build_files}
+    def app(environ,start_response):
+        method=environ["REQUEST_METHOD"]
+        if method not in ("GET","HEAD"):
+            start_response("405 Method Not Allowed",[("Content-Length","0")])
+            return [b""]
+        path=environ["PATH_INFO"]
+        path="/index.html" if path=="/" else path
+        if path not in allow:
+            start_response("404 Not Found",[("Content-Length","0")])
+            return [b""]
+        file=(root/path.removeprefix("/")).resolve(strict=True)
+        if not file.is_relative_to(root) or not file.is_file():
+            start_response("404 Not Found",[("Content-Length","0")])
+            return [b""]
+        content=file.read_bytes()
+        content_type=guess_type(file.name)[0] or "application/octet-stream"
+        start_response("200 OK",[("Content-Type",content_type),
+            ("Content-Length",str(len(content))),("Cache-Control","no-store"),
+            ("X-Content-Type-Options","nosniff")])
+        return [content if method=="GET" else b""]
+    return app
+
+def test_static_frontend_boot_only(settings):
+    """Actual compiled entry, static host only; no native login, grant, or coffre."""
+    from time import monotonic
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+    assert os.environ.get("D1_COMMON_QA_RUNNER")=="1"
+    assert os.geteuid()!=0
+    # Existing factory scope is used solely to reproduce the exact QA build pin.
+    # No public transport, application authority call, or credential is issued.
+    settings.IAMINA_D1_HTTP_MODE="admission"
+    settings.IAMINA_D1_WEB_ORIGIN=ORIGIN
+    settings.IAMINA_D1_WEBAUTHN_HTTP_ENABLED=True
+    settings.IAMINA_D1_PROVISION_QUALIFICATION=True
+    settings.IAMINA_D1_COMMON_FIXTURE_HTTP=True
+    settings.ALLOWED_HOSTS=[HOST]
+    settings.CORS_ALLOWED_ORIGINS=[ORIGIN]
+    _qualification(ORIGIN)
+    print("D1_PHASE_PG_BOOTSTRAP_BEGIN",flush=True)
+    authority=FreshFixtureAuthority(_fixture_users())
+    print("D1_PHASE_PG_BOOTSTRAP_PASS",flush=True)
+    out,files=_build_frontend(authority)
+    cert,key=_runner_path("D1_QA_TLS_CERT"),_runner_path("D1_QA_TLS_KEY")
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version=ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(cert,key)
+    app=_static_boot_application(out,files)
+    server=make_server("127.0.0.1",8443,app,
+        server_class=_LocalTLS,handler_class=_SecureRequest)
+    server.socket=tls.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    print("D1_PHASE_STATIC_HOST_PASS",flush=True)
+    try:
+        seen=set()
+        outside=[]
+        markers={f"D1_PHASE_{stage}_{state}"
+                 for stage in ("LOADER","ENGINE","RUNAPP","DART_ENTRY",
+                               "DART_BINDING","DART_GUARD","DART_EXPORT")
+                 for state in ("BEGIN","PASS")}
+        expected={"D1_PHASE_LOADER_PASS","D1_PHASE_ENGINE_PASS",
+                  "D1_PHASE_RUNAPP_PASS","D1_PHASE_DART_ENTRY_PASS",
+                  "D1_PHASE_DART_BINDING_PASS","D1_PHASE_DART_GUARD_PASS",
+                  "D1_PHASE_DART_EXPORT_PASS"}
+        allowed={"/"+name for name in files}|{"/"}
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
+            try:
+                context=browser.new_context(ignore_https_errors=False,service_workers="block")
+                try:
+                    # Network containment only: never serve, rewrite or fulfill requests.
+                    def guard(route):
+                        u=urlsplit(route.request.url)
+                        if (u.scheme,u.netloc)==("https",HOST) and u.path in allowed and route.request.method in ("GET","HEAD"):
+                            route.continue_()
+                        else:
+                            outside.append(True)
+                            route.abort()
+                    context.route("**/*",guard)
+                    page=context.new_page()
+                    def console(msg):
+                        if msg.text in markers:
+                            seen.add(msg.text)
+                            print(msg.text,flush=True)
+                    page.on("console",console)
+                    response=page.goto(ORIGIN+"/",wait_until="load",timeout=30000)
+                    assert response is not None and response.status==200
+                    assert page.url==ORIGIN+"/"
+                    print("D1_PHASE_DOCUMENT_HTTPS_PASS",flush=True)
+                    print("D1_PHASE_DOCUMENT_ORIGIN_PASS",flush=True)
+                    limit=monotonic()+30
+                    while not expected.issubset(seen) and monotonic()<limit:
+                        page.wait_for_timeout(100)
+                    assert expected.issubset(seen), "static-only startup incomplete"
+                    assert not outside, "non-static request refused"
+                    print("D1_STATIC_BOOT_ONLY_PASS",flush=True)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
