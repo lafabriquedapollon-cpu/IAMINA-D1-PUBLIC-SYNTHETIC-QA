@@ -102,7 +102,7 @@ class CeremonyOptions:
 
 def _begin(token, password, origin, purpose, *, guard=None):
     _require(type(password) is str and 0 < len(password) <= 1024)
-    if purpose == "initial":
+    if purpose in ("initial", "unlock"):
         _require(_product_initial_enabled() and guard is not None)
 
     def work(user, profile, digest):
@@ -116,7 +116,7 @@ def _begin(token, password, origin, purpose, *, guard=None):
             _require(create != proof)
             cid = None
         else:
-            _require(purpose in (_ASSERT, "reserve", "redeem", "initial") and _current(credential, profile, origin))
+            _require(purpose in (_ASSERT, "reserve", "redeem", "initial", "unlock") and _current(credential, profile, origin))
             handle = bytes(credential.user_handle)
             create = None
             proof = secrets.token_bytes(32)
@@ -150,7 +150,7 @@ def begin_assertion(token, password, *, origin):
 
 def _finish(token, ceremony_id, origin, purpose, registration, assertion, *, after_verified=None):
     _require(type(ceremony_id) is str and _ID.fullmatch(ceremony_id) is not None)
-    if purpose == "initial":
+    if purpose in ("initial", "unlock"):
         _require(_product_initial_enabled() and after_verified is not None and registration is None)
 
     def work(user, profile, digest):
