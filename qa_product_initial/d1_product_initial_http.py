@@ -18,7 +18,7 @@ def _refused(status=403):
     return _reply({"error": {"code": "D1_PRODUCT_INITIAL_REFUSED", "retryable": False}}, status)
 
 
-def _handle(request, *, start):
+def _handle(request, *, action):
     if (getattr(settings, "IAMINA_D1_HTTP_MODE", None) != "admission"
             or getattr(settings, "IAMINA_D1_WEBAUTHN_HTTP_ENABLED", False) is not True
             or not _product_initial_enabled()):
@@ -40,10 +40,14 @@ def _handle(request, *, start):
         _require(settings.SESSION_COOKIE_NAME not in request.COOKIES
                  and not getattr(getattr(request, "user", None), "is_authenticated", False))
         enforce_d1_probe_account(user.pk)
-        if start:
-            data = _payload(request, {"password"})
+        if action == "prepare":
+            _payload(request, set())
             status = product_setup_request(native_token=token, origin=origin, action="begin")
             _require(status is ProductSetupRequestStatus.PENDING_VERIFICATION)
+            return _reply({"setupPending": True, "initialConsumed": False,
+                           "admissionAuthorized": False})
+        if action == "begin":
+            data = _payload(request, {"password"})
             options = begin_initial(token, data["password"], origin=origin)
             return _reply({"ceremonyId": options.ceremony_id,
                            "proofChallenge": _b64(options.proof_challenge),
@@ -51,6 +55,7 @@ def _handle(request, *, start):
                            "userHandle": _b64(options.user_handle),
                            "initialConsumed": False,
                            "admissionAuthorized": False})
+        _require(action == "consume")
         data = _payload(request, {"ceremonyId", "assertion"}, maximum=MAX_FINISH)
         assertion = _decode(data["assertion"], MAX_CREDENTIAL)
         result = consume_initial(token, data["ceremonyId"], assertion, origin=origin)
@@ -72,9 +77,13 @@ def _handle(request, *, start):
         return _refused()
 
 
+def prepare(request):
+    return _handle(request, action="prepare")
+
+
 def begin(request):
-    return _handle(request, start=True)
+    return _handle(request, action="begin")
 
 
 def consume(request):
-    return _handle(request, start=False)
+    return _handle(request, action="consume")
