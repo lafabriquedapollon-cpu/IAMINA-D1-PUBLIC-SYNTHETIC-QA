@@ -62,7 +62,10 @@ jobs:
           test "$(git hash-object qa/qa_d12_pwa/n/iamina_service_worker.js)" = 9364821724fe268499c8e1558930bc088385e833
           test "$(git hash-object qa/qa_d12_pwa/n/flutter_bootstrap.js)" = 224bc644a795ceb6657c9bfab89502b46adb9b5d
           test "$(git hash-object qa/qa_d12_pwa/n/pubspec.yaml)" = 078edca54b08e9ca0fccd7f17e61b1cbdd8efc8c
-          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = 4ad071677c72b2102e209db6e9a6c498541f9c9c
+          test "$(git hash-object qa/qa_d12_pwa/restore/iamina_service_worker.js)" = b648fa0aeea203d2cb92d0190c922970348791ef
+          test "$(git hash-object qa/qa_d12_pwa/restore/flutter_bootstrap.js)" = 2a47ee80772260b9543a34ba4ac3406550326807
+          test "$(git hash-object qa/qa_d12_pwa/restore/pubspec.yaml)" = 01c8cd4cee53b0facc315d3f9dc4f378bb774dc9
+          test "$(git hash-object qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py)" = af3ddc0b178266e0315260a529cb8bfadb162509
           cp qa/qa_product_initial/main.dart source/frontend/lib/main.dart
           cp qa/qa_product_initial/d2_guest_entry.dart source/frontend/lib/features/navigation/
           cp qa/qa_product_initial/d1_dev_qa_signin.dart source/frontend/lib/services/
@@ -210,22 +213,22 @@ jobs:
           python "$GITHUB_WORKSPACE/qa/qa_d12_pwa/test_d12_actual_pwa_shell_pair.py" > "$tls/test.log" 2>&1 || result=$?
           python - "$tls/test.log" "$result" <<'PY'
           import pathlib,re,sys
-          required={"D12_BUILD_N_MINUS_1_BEGIN","D12_BUILD_N_MINUS_1_PASS","D12_BUILD_N_BEGIN","D12_BUILD_N_PASS",
+          required={"D12_BUILD_N_MINUS_1_BEGIN","D12_BUILD_N_MINUS_1_PASS","D12_BUILD_N_BEGIN","D12_BUILD_N_PASS","D12_BUILD_RESTORE_BEGIN","D12_BUILD_RESTORE_PASS","D12_RESTORE_FRESH_ENVELOPE_ONLY",
             "D12_PAIR_PRODUCT_ASSETS_IDENTICAL","D12_PWA_SERVER_PASS",
             "D12_PWA_BASELINE_SHELL_ACTIVE","D12_PWA_BASELINE_OFFLINE_TAB_REOPEN","D12_PWA_GUEST_FR_AR_OFFLINE_NOT_QUALIFIED",
             "D12_PWA_SUCCESSOR_WAITING","D12_PWA_SUCCESSOR_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_SUCCESSOR_ACTIVE","D12_PWA_SUCCESSOR_OFFLINE_TAB_REOPEN",
-            "D12_PWA_ROLLBACK_WAITING","D12_PWA_ROLLBACK_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_ROLLBACK_ACTIVE","D12_PWA_ROLLBACK_OFFLINE_TAB_REOPEN",
-            "D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS","D12_PWA_SHELL_CORE_PAIR_PASS",
+            "D12_PWA_RESTORE_WAITING","D12_PWA_RESTORE_NATURAL_ACTIVATION_ZERO_CLIENTS","D12_PWA_RESTORE_ACTIVE","D12_PWA_RESTORE_OFFLINE_TAB_REOPEN",
+            "D12_PWA_ZERO_EXTERNAL_OR_API_REQUESTS","D12_PWA_SHELL_VERSIONED_RESTORATION_PASS",
             "D12_PWA_PHYSICAL_INSTALL_AND_PROTECTED_OFFLINE_NOT_QUALIFIED"}
           actual=set()
           for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines():
               line=line.strip()
-              if line in required or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N)_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N)_KEY (index.html|main.dart.js|manifest.json|iamina_service_worker.js|product_runtime_bridge.mjs) [0-9a-f]{64}",line) or re.fullmatch(r"D12_PWA_FAILED (AssertionError|TimeoutError|CalledProcessError|Error|OSError|RuntimeError|ValueError|OTHER)",line):
+              if line in required or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N|RESTORE)_MANIFEST [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_BUILD_(N_MINUS_1|N|RESTORE)_KEY (index.html|main.dart.js|manifest.json|iamina_service_worker.js|product_runtime_bridge.mjs) [0-9a-f]{64}",line) or re.fullmatch(r"D12_RESTORE_BASELINE_PAYLOAD_EXACT [0-9]+ [0-9a-f]{64}",line) or re.fullmatch(r"D12_PWA_FAILED (AssertionError|TimeoutError|CalledProcessError|Error|OSError|RuntimeError|ValueError|OTHER)",line):
                   print(line);actual.add(line)
-              elif re.fullmatch(r"D12_(STATIC_BUILD_PATH|STATIC_REQUEST_FAILED|STARTUP_CACHE_MISSING) /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_GUEST_NAV_COUNT (EN|FR|AR)_(BUTTON|TAB|LINK|RADIO|ARIA|TEXT) [0-9]+",line) or re.fullmatch(r"D12_SW_SCOPE_STATE (BASELINE|SUCCESSOR|NONE|OTHER) (BASELINE|SUCCESSOR|NONE|OTHER) [01] [0-9]+",line):
+              elif re.fullmatch(r"D12_(STATIC_BUILD_PATH|STATIC_REQUEST_FAILED|STARTUP_CACHE_MISSING) /[A-Za-z0-9_./-]*",line) or re.fullmatch(r"D12_OPEN_(DOCUMENT|VIEW|UI|CONTROLLER|CACHE)_(BEGIN|PASS)",line) or re.fullmatch(r"D12_GUEST_NAV_COUNT (EN|FR|AR)_(BUTTON|TAB|LINK|RADIO|ARIA|TEXT) [0-9]+",line) or re.fullmatch(r"D12_SW_SCOPE_STATE (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) (BASELINE|SUCCESSOR|RESTORE|NONE|OTHER) [01] [0-9]+",line):
                   print(line)
 
-          if sys.argv[2]=="0" and not required.issubset(actual):
+          if sys.argv[2]=="0" and (not required.issubset(actual) or not any(re.fullmatch(r"D12_RESTORE_BASELINE_PAYLOAD_EXACT [0-9]+ [0-9a-f]{64}",x) for x in actual)):
               raise SystemExit("D12_SHELL_MARKER_MISSING")
           PY
           if test "$result" -ne 0; then exit 1; fi
