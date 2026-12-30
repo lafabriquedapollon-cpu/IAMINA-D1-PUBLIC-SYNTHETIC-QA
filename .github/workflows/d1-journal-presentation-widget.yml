@@ -1,4 +1,4 @@
-name: IAMINA Dashboard 2a neutral measure projection checks
+name: IAMINA Dashboard 2b real premium UI fixtures
 on:
   push:
     branches: [main]
@@ -312,6 +312,11 @@ jobs:
           dash_test = 'frontend/test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart'
           materialize_stage('dashboard-2a.json',14714,'b81738d6752072a33a5c0bf73ba7a0693ea11981061e06637f0d4b7060e98899',2,{dash:None,dash_test:None},{dash:(7248,'5ecb85007b52e82f936834499aa3c468934136bbae434fb4fcffb62eaf7ef0a9'),dash_test:(6810,'1ce578655560c8b69508fd285522f0b4c8a75ecb171542b33c20710a799438b9')})
           print('D1_DASHBOARD_2A_SOURCE_2_PASS')
+          premium='frontend/lib/features/dashboard/dashboard_premium_screen.dart'
+          trend='frontend/lib/features/dashboard/d1_dashboard_trend_view.dart'
+          premium_test='frontend/test/features/dashboard/d1_dashboard_premium_mode_test.dart'
+          materialize_stage('dashboard-2b.json',40612,'7fb11f81ad98cffae829f49a30e30575801c662a1889241ae9ca71182be1caed',23,{premium:(35729,'f14eec7ffbd56e071daba9dd0321301e5e728c7e78b7c0ad02f5906531642c46'),trend:None,premium_test:None},{premium:(47754,'4fbe8ef9ad000945ece5371e94d6ef42a3d457ebc465eed0286bbc0f8a9f06b8'),trend:(12033,'40ac4430e9284a15f8f5d5f4953f754bb6e27f411ebbc819c90669eb666af5d8'),premium_test:(9592,'087242598f338bc1e89c4f1e8170845b0fdf30daf8752e8e8992fb8de56aa26c')})
+          print('D1_DASHBOARD_2B_SOURCE_3_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -325,12 +330,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only new Dashboard measure projection files
+      - name: Analyze only reviewed real Dashboard presentation files
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/features/dashboard/d1_dashboard_measure_snapshot_v1.dart test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart
-      - name: Execute only seven new Dashboard pure tests
+        run: flutter analyze --no-pub lib/features/dashboard/dashboard_premium_screen.dart lib/features/dashboard/d1_dashboard_trend_view.dart test/features/dashboard/d1_dashboard_premium_mode_test.dart
+      - name: Execute only nine new Dashboard premium widgets
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart
-          echo D1_DASHBOARD_2A_UNIT_PASS
+          flutter test --no-pub --reporter expanded test/features/dashboard/d1_dashboard_premium_mode_test.dart
+          echo D1_DASHBOARD_2B_WIDGET_PASS
