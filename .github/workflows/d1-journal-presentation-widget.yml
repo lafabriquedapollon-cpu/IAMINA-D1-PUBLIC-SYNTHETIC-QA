@@ -1,4 +1,4 @@
-name: IAMINA Journal measure presentation source and widget checks
+name: IAMINA profile and consent observation source and unit checks
 on:
   push:
     branches: [main]
@@ -158,6 +158,31 @@ jobs:
                   sha = manifest[name]['after']['sha'] if name in manifest else approved.get(name, entry['sha256'])
                   assert hashlib.sha256((root/name).read_bytes()).hexdigest() == sha
           print('D1_JOURNAL_MEASURE_VIEW_SOURCE_5_PASS')
+          profile_input = [
+            ('qa/qa_product_release/profile-observation/observation.json', 5907, 'ef98486260aaa2b32643cb283918c79c3cf91b5c778f8c8ddece5bebeca182b3'),
+            ('qa/qa_product_release/profile-observation/onboarding.json', 9996, '4861647b3ccc855d6ca3163dc767ddb76b1ebdc2951059f95ee6a60b618dd243'),
+          ]
+          profile_expected = [{"path":"frontend/lib/services/d1_product_profile_observation.dart","bytes":2954,"sha":"0785574ccb8c27c0befb2639f6ccec0ea1a685b9e04f2b3cd63a0dc58bc54be2"},{"path":"frontend/test/services/d1_product_profile_observation_test.dart","bytes":2560,"sha":"54ceef605406689c1d9e7f1d76d89eb8ce6fef28ed789ca0319c1dd57640882b"},{"path":"frontend/lib/services/d1_first_onboarding_profile_contract.dart","bytes":5787,"sha":"b4a4b74a7be9bb9624cbe7e0fc5d7da2a02aebc8f7361cc8a4fa6d12cf2b4020"},{"path":"frontend/test/services/d1_first_onboarding_profile_contract_test.dart","bytes":3703,"sha":"50337ace67bbde78a80e61a0252bbe49e2b842d023feca0fa7483a192fbedac5"}]
+          profile_manifest = {x['path']: x for x in profile_expected}
+          assert len(profile_manifest) == 4
+          seen = set()
+          for file, length, sha in profile_input:
+              data = pathlib.Path(file).read_bytes()
+              assert len(data) == length and hashlib.sha256(data).hexdigest() == sha
+              edits = json.loads(data)
+              assert len(edits) == 2
+              for entry in edits:
+                  name = entry['path']
+                  assert name in profile_manifest and name not in seen
+                  assert entry['position'] == 'create' and entry['anchor'] == 'NEW_FILE'
+                  assert not (root/name).exists()
+                  obj = entry['code'].encode('utf-8')
+                  exact(obj, profile_manifest[name])
+                  put(name,obj)
+                  exact((root/name).read_bytes(),profile_manifest[name])
+                  seen.add(name)
+          assert seen == set(profile_manifest)
+          print('D1_PROFILE_CONTRACT_SOURCE_4_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -171,12 +196,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed journal measure presentation files
+      - name: Analyze only reviewed profile contract files
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/features/journal/journal_screen.dart lib/features/journal/d1_product_journal_surface.dart lib/features/journal/d1_journal_measure_read_port.dart lib/features/journal/d1_journal_measure_screen.dart test/features/journal/d1_journal_measure_screen_test.dart
-      - name: Execute only journal measure presentation widgets
+        run: flutter analyze --no-pub lib/services/d1_product_profile_observation.dart lib/services/d1_first_onboarding_profile_contract.dart test/services/d1_product_profile_observation_test.dart test/services/d1_first_onboarding_profile_contract_test.dart
+      - name: Execute only profile observation and onboarding contract tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/journal/d1_journal_measure_screen_test.dart
-          echo D1_JOURNAL_MEASURE_VIEW_WIDGET_PASS
+          flutter test --no-pub --reporter expanded test/services/d1_product_profile_observation_test.dart test/services/d1_first_onboarding_profile_contract_test.dart
+          echo D1_PROFILE_CONTRACT_UNIT_PASS
