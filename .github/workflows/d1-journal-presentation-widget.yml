@@ -1,4 +1,4 @@
-name: IAMINA actual host first-use gate source and widgets
+name: IAMINA Dashboard 2a neutral measure projection checks
 on:
   push:
     branches: [main]
@@ -308,6 +308,10 @@ jobs:
           materialize_stage('host-r3-test.json',1214,'6dec7282e0118e99df7ae8df6aa23a384f14c641095b72c29945a9223894a7fc',1,{gate_test:host_r2_post[gate_test]},{gate_test:(9156,'f2fd9d66fc559303affe2a2b1a541752df558770d713d6db9d6c63c697404b10')})
           exact((root/host).read_bytes(), {"bytes":12922,"sha":"1a8fcbdd274009e093875d6dc0def0a89c824a1ce7f20abac2e4a3564fc53ae9"})
           print('D1_FIRST_USE_HOST_SOURCE_6_PASS')
+          dash = 'frontend/lib/features/dashboard/d1_dashboard_measure_snapshot_v1.dart'
+          dash_test = 'frontend/test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart'
+          materialize_stage('dashboard-2a.json',14714,'b81738d6752072a33a5c0bf73ba7a0693ea11981061e06637f0d4b7060e98899',2,{dash:None,dash_test:None},{dash:(7248,'5ecb85007b52e82f936834499aa3c468934136bbae434fb4fcffb62eaf7ef0a9'),dash_test:(6810,'1ce578655560c8b69508fd285522f0b4c8a75ecb171542b33c20710a799438b9')})
+          print('D1_DASHBOARD_2A_SOURCE_2_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -321,12 +325,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed host gate and Dart transport
+      - name: Analyze only new Dashboard measure projection files
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/services/d1_runtime_admission.dart lib/services/d1_prf_possession_web.dart lib/services/d1_product_runtime_backend_web.dart lib/services/d1_product_release_host_web.dart lib/features/auth/d1_product_first_use_gate.dart test/features/auth/d1_product_first_use_gate_test.dart
-      - name: Execute only six new first-use gate widget tests
+        run: flutter analyze --no-pub lib/features/dashboard/d1_dashboard_measure_snapshot_v1.dart test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart
+      - name: Execute only seven new Dashboard pure tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/auth/d1_product_first_use_gate_test.dart
-          echo D1_FIRST_USE_HOST_WIDGET_PASS
+          flutter test --no-pub --reporter expanded test/features/dashboard/d1_dashboard_measure_snapshot_v1_test.dart
+          echo D1_DASHBOARD_2A_UNIT_PASS
