@@ -1,4 +1,4 @@
-name: IAMINA onboarding real form and routing observation checks
+name: IAMINA onboarding six unqualified form interactions
 on:
   push:
     branches: [main]
@@ -239,6 +239,19 @@ jobs:
           put(ui_screen,text.encode('utf-8'))
           exact((root/ui_screen).read_bytes(), {"bytes":41146,"sha":"5249ba3c8a724d364b2197585d225a660b99cd5904c3e4d622d1a1f034eb252d"})
           print('D1_ONBOARDING_UI_R2B_LINT_SOURCE_PASS')
+          fixture_raw = pathlib.Path('qa/qa_product_release/profile-observation/ui-r2c-fixture.json').read_bytes()
+          exact(fixture_raw, {"bytes":2395,"sha":"e948f55c50d4c6e91f37cf817cc51fadd48064e594b692704a0ba8ee27335dec"})
+          exact((root/ui_test).read_bytes(), {"bytes":9712,"sha":"ec12bf742771d57028c74e6260e7d464b1fc692587cf816ffa928bb2c1887783"})
+          fixture_edits = json.loads(fixture_raw)
+          assert len(fixture_edits) == 4
+          text = (root/ui_test).read_bytes().decode('utf-8')
+          for item in fixture_edits:
+              path, anchor, code, position = (item[k] for k in ('path','anchor','code','position'))
+              assert path == ui_test and text.count(anchor) == 1 and position in ('before','after','replace')
+              text = text.replace(anchor, code+anchor if position == 'before' else anchor+code if position == 'after' else code, 1)
+          put(ui_test,text.encode('utf-8'))
+          exact((root/ui_test).read_bytes(), {"bytes":10413,"sha":"9ab2882f0f1107013d7bc11575a0f3c3ec7b96788468170af28b4d485d930142"})
+          print('D1_ONBOARDING_UI_R2C_FIXTURE_SOURCE_PASS')
           r_raw = pathlib.Path('qa/qa_product_release/profile-observation/routing-pure-dart.json').read_bytes()
           exact(r_raw, {"bytes":7183,"sha":"158c94826966efb6c80760fb9c899ee0ece08a70703b072defc60858a60ee831"})
           r_files = {'frontend/lib/services/d1_first_use_routing_observation.dart':(4140,'54b04ea8e242c763ab9da7d446a8c73c8d5f8489964d1e6f88d44b0db1f3176e'),'frontend/test/services/d1_first_use_routing_observation_test.dart':(2621,'f0b413bc3e21dddb9b57683f53023a20c81b3fcfdae0f60c05c74df39db0a84c')}
@@ -266,12 +279,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed onboarding form and routing DTO
+      - name: Analyze only changed reviewed onboarding test fixture
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/features/auth/onboarding_chat_screen.dart test/features/auth/d1_first_onboarding_form_test.dart lib/services/d1_first_use_routing_observation.dart test/services/d1_first_use_routing_observation_test.dart
-      - name: Execute only new onboarding form and routing observation tests
+        run: flutter analyze --no-pub test/features/auth/d1_first_onboarding_form_test.dart
+      - name: Execute only six previously unqualified form interactions
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/auth/d1_first_onboarding_form_test.dart test/services/d1_first_use_routing_observation_test.dart
-          echo D1_ONBOARDING_ROUTING_UNIT_PASS
+          flutter test --no-pub --reporter expanded --name '^(selected optional declaration reaches typed input without defaults|replacement retires populated form before submission|replacement during submission suppresses queued and late results|unmount during submission suppresses late failure|confirmed form produces one typed input and stable operation ID|unconfirmed submission stays closed and never reissues)$' test/features/auth/d1_first_onboarding_form_test.dart
+          echo D1_ONBOARDING_SIX_UNQUALIFIED_PASS
