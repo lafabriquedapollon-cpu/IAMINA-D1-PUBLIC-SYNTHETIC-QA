@@ -1,4 +1,4 @@
-name: IAMINA first-use profile wire unit checks
+name: IAMINA onboarding real form and routing observation checks
 on:
   push:
     branches: [main]
@@ -201,6 +201,46 @@ jobs:
           for name, (length, sha) in wire_manifest.items():
               exact((root/name).read_bytes(), {"bytes": length, "sha": sha})
           print('D1_TYPED_WIRE_SOURCE_3_PASS')
+          ui_screen = 'frontend/lib/features/auth/onboarding_chat_screen.dart'
+          ui_test = 'frontend/test/features/auth/d1_first_onboarding_form_test.dart'
+          ui_files = {ui_screen, ui_test}
+          exact((root/ui_screen).read_bytes(), {"bytes":36137,"sha":"12686b0d162de1af40578d56c4008d3efc2db802871d7ac5f4b0170eb4569023"})
+          assert not (root/ui_test).exists()
+          for name, length, sha, count, outputs in [
+              ('ui-r1.json',10897,'3197391164be93222a3e98d41931ae00199d0902b1a90d0aca6978f91f5ea9ca',11,[(ui_screen,39455,'f34174d5980ff54fda1a8ee5573278edf6b97b7164af87477a8556f4c56cf401'),(ui_test,4745,'f8e90d3c972dc9ab6b0667b8921ce87a922ff9397c4cc52bf5b1258d557182d0')]),
+              ('ui-r2.json',12407,'de77f8d44130b7d73bb570bcc7e26752d870223c73c90a5a11f8ec6607decc72',26,[(ui_screen,41104,'f95dc3c965e06e64f9f0f662324b8124734a5a3b42e8571a1b97164d3ebab3a2'),(ui_test,9712,'ec12bf742771d57028c74e6260e7d464b1fc692587cf816ffa928bb2c1887783')]),
+          ]:
+              raw = pathlib.Path('qa/qa_product_release/profile-observation',name).read_bytes()
+              exact(raw, {"bytes":length,"sha":sha})
+              edits = json.loads(raw)
+              assert len(edits) == count and set(x['path'] for x in edits) == ui_files
+              for item in edits:
+                  path, anchor, code, position = (item[k] for k in ('path','anchor','code','position'))
+                  if position == 'create':
+                      assert path == ui_test and anchor == 'NEW_FILE' and not (root/path).exists()
+                      put(path, code.encode('utf-8'))
+                  else:
+                      assert position in ('before','after','replace') and (root/path).is_file()
+                      s = (root/path).read_bytes().decode('utf-8')
+                      assert s.count(anchor) == 1
+                      put(path, s.replace(anchor, code+anchor if position == 'before' else anchor+code if position == 'after' else code, 1).encode('utf-8'))
+              for path, length, sha in outputs:
+                  exact((root/path).read_bytes(), {"bytes":length,"sha":sha})
+          print('D1_ONBOARDING_UI_R2_SOURCE_2_PASS')
+          r_raw = pathlib.Path('qa/qa_product_release/profile-observation/routing-pure-dart.json').read_bytes()
+          exact(r_raw, {"bytes":7183,"sha":"158c94826966efb6c80760fb9c899ee0ece08a70703b072defc60858a60ee831"})
+          r_files = {'frontend/lib/services/d1_first_use_routing_observation.dart':(4140,'54b04ea8e242c763ab9da7d446a8c73c8d5f8489964d1e6f88d44b0db1f3176e'),'frontend/test/services/d1_first_use_routing_observation_test.dart':(2621,'f0b413bc3e21dddb9b57683f53023a20c81b3fcfdae0f60c05c74df39db0a84c')}
+          r_edits = json.loads(r_raw)
+          assert len(r_edits) == 2 and set(x['path'] for x in r_edits) == set(r_files)
+          for item in r_edits:
+              path, anchor, code, position = (item[k] for k in ('path','anchor','code','position'))
+              assert anchor == 'NEW_FILE' and position == 'create' and not (root/path).exists()
+              length,sha = r_files[path]
+              data=code.encode('utf-8')
+              exact(data, {"bytes":length,"sha":sha})
+              put(path,data)
+              exact((root/path).read_bytes(), {"bytes":length,"sha":sha})
+          print('D1_ROUTING_DART_SOURCE_2_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -214,12 +254,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed first-use profile wire
+      - name: Analyze only reviewed onboarding form and routing DTO
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/services/d1_first_onboarding_profile_contract.dart lib/services/d1_first_onboarding_wire_v1.dart test/services/d1_first_onboarding_wire_v1_test.dart
-      - name: Execute only first-use profile wire tests
+        run: flutter analyze --no-pub lib/features/auth/onboarding_chat_screen.dart test/features/auth/d1_first_onboarding_form_test.dart lib/services/d1_first_use_routing_observation.dart test/services/d1_first_use_routing_observation_test.dart
+      - name: Execute only new onboarding form and routing observation tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/services/d1_first_onboarding_wire_v1_test.dart
-          echo D1_TYPED_WIRE_UNIT_PASS
+          flutter test --no-pub --reporter expanded test/features/auth/d1_first_onboarding_form_test.dart test/services/d1_first_use_routing_observation_test.dart
+          echo D1_ONBOARDING_ROUTING_UNIT_PASS
