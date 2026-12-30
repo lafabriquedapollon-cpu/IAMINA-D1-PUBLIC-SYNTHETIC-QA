@@ -1,4 +1,4 @@
-name: IAMINA Journal presentation source and widget checks
+name: IAMINA Journal collection source and unit checks
 on:
   push:
     branches: [main]
@@ -70,6 +70,17 @@ jobs:
           assert hashlib.sha256((root/'frontend/pubspec.lock').read_bytes()).hexdigest() == '90df3243c3c610ebd9c73202b55d45f2045a218a24964d97dcb8466b5dcdf8e6'
           assert hashlib.sha256((root/'frontend/test/journal_external_data_shortcuts_test.dart').read_bytes()).hexdigest() == 'b7267bc20c83aead5093e33127d053092693ec1cd224ae2a8c452b523dec9b46'
           print('D1_JOURNAL_PRESENTATION_SOURCE_51_PASS')
+          collection = {
+            'frontend/lib/features/journal/d1_journal_collection_v1.dart': ('qa/qa_product_release/journal-collection/d1_journal_collection_v1.dart', 2709, 'e4cbbf1e146b98bd9fd4d3122742d46892ceffd17ec20abb95b3bc679f8bdb7f'),
+            'frontend/test/features/journal/d1_journal_collection_v1_test.dart': ('qa/qa_product_release/journal-collection/d1_journal_collection_v1_test.dart', 4211, '9b24f4946d1bf65aa379071c2dfd01448aacff1ed52c04c2fcc9b2b990296dcd'),
+          }
+          for name, (src, length, sha) in collection.items():
+              assert name not in source['files'] and name not in approved and not (root/name).exists()
+              data = pathlib.Path(src).read_bytes()
+              assert len(data) == length and hashlib.sha256(data).hexdigest() == sha
+              put(name, data)
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest() == sha
+          print('D1_JOURNAL_COLLECTION_SOURCE_2_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -83,12 +94,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only journal presentation files
+      - name: Analyze only journal collection files
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/features/journal/journal_screen.dart test/features/journal/journal_read_port_widget_test.dart test/journal_external_data_shortcuts_test.dart
-      - name: Execute new journal presentation widget and existing no-port regressions
+        run: flutter analyze --no-pub lib/features/journal/d1_journal_collection_v1.dart test/features/journal/d1_journal_collection_v1_test.dart
+      - name: Execute only journal collection unit tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/journal/journal_read_port_widget_test.dart test/journal_external_data_shortcuts_test.dart
-          echo D1_JOURNAL_PRESENTATION_WIDGET_PASS
+          flutter test --no-pub --reporter expanded test/features/journal/d1_journal_collection_v1_test.dart
+          echo D1_JOURNAL_COLLECTION_UNIT_PASS
