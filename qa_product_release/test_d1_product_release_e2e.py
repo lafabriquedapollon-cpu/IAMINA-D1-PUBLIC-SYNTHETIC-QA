@@ -8,6 +8,7 @@ positive authentication after physical tab close remains unqualified.
 """
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import threading
@@ -241,6 +242,77 @@ def _journal_fill(page,label,operation,step,name,value,*,lookup_direction=None):
     _journal_stage(label,operation,step+"_ENTER",enter)
 
 
+def _visual_ocr_flags(text):
+    # Closed synthetic assertions only; OCR text is never emitted.
+    normal=" ".join(text.casefold().split())
+    return (
+        ("AMOUNT", bool(re.search(r"(?<![\d.])7\.83\s*mmol\s*/\s*l(?![a-z])",normal))),
+        ("CONTEXT_DETAIL", bool(re.search(r"\bdescription\s*:\s*fictitious\s+breakfast\b",normal))),
+        ("MISSING", "no reading for this identifier" in normal),
+        ("INVALID", "check the entered information" in normal),
+        ("PARTIAL", "partial history" in normal),
+    )
+
+
+def _capture_public_a_post_read(page):
+    # Only called after first failing A read in exact synthetic runner.
+    # In-memory viewport OCR; no artifact, screenshot file or raw OCR output.
+    try:
+        engine=shutil.which("tesseract")
+        if engine is None:
+            print("D1_RELEASE_VISUAL_A_OCR_UNAVAILABLE",flush=True)
+            return
+        def public_vault_view():
+            url=urlsplit(page.url)
+            return ((url.scheme,url.netloc)==("https",HOST)
+                and page.get_by_text("Verified local vault",exact=True).is_visible()
+                and page.locator('input[data-d2-native="email"]').count()==0
+                and page.locator('input[data-d2-native="password"]').count()==0)
+        if not public_vault_view():
+            print("D1_RELEASE_VISUAL_A_OCR_UNAVAILABLE",flush=True)
+            return
+        masks=[page.get_by_role("textbox",name=name,exact=True)
+            for name in ("Reading ID","Glucose reading","Meal description")]
+        def observe(view):
+            # Recheck same-origin and native signed-in UI before EVERY capture.
+            if not public_vault_view():
+                print(f"D1_RELEASE_VISUAL_A_OCR_{view}_UNAVAILABLE",flush=True)
+                return
+            # Playwright returns only this masked viewport's PNG bytes.
+            # The mask is not proof of glyph removal; fixtures are synthetic.
+            png=page.screenshot(full_page=False,mask=masks,
+                mask_color="#202020",timeout=15000)
+            # Post-capture size check, not a strict allocation-time cap.
+            assert 0<len(png)<=8*1024*1024
+            if not public_vault_view():
+                print(f"D1_RELEASE_VISUAL_A_OCR_{view}_UNAVAILABLE",flush=True)
+                return
+            result=subprocess.run([engine,"stdin","stdout","-l","eng","--psm","6"],
+                input=png,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                timeout=10,check=False)
+            # Post-process size check, not a strict stdout allocation cap.
+            if result.returncode!=0 or not 0<len(result.stdout)<=65536:
+                print(f"D1_RELEASE_VISUAL_A_OCR_{view}_UNAVAILABLE",flush=True)
+                return
+            # Only five fixed booleans leave this process. OCR is diagnostic,
+            # not an alternative passing assertion nor a clinical proof.
+            for flag,present in _visual_ocr_flags(result.stdout.decode("utf-8",errors="replace")):
+                print(f"D1_RELEASE_VISUAL_A_OCR_{view}_{flag}_{int(present)}",flush=True)
+        observe("BOTTOM")
+        if not public_vault_view():
+            print("D1_RELEASE_VISUAL_A_OCR_LOOKUP_UNAVAILABLE",flush=True)
+            return
+        heading=page.get_by_text("Look up reading",exact=True)
+        _scroll_public(page,heading,-1)
+        if heading.is_visible():
+            observe("LOOKUP")
+        else:
+            print("D1_RELEASE_VISUAL_A_OCR_LOOKUP_UNAVAILABLE",flush=True)
+    except Exception:
+        # Preserve original read failure and reveal no OCR/error text.
+        print("D1_RELEASE_VISUAL_A_OCR_UNAVAILABLE",flush=True)
+
+
 def _read(page,reading_id,expected,description=None,*,label,operation,lookup_direction=1):
     _journal_fill(page,label,operation,"ID","Reading ID",reading_id,
         lookup_direction=lookup_direction)
@@ -254,7 +326,12 @@ def _read(page,reading_id,expected,description=None,*,label,operation,lookup_dir
     else:
         value=page.get_by_text(expected,exact=True)
         _journal_stage(label,operation,"VALUE_SCROLL",lambda:_scroll_public(page,value,1))
-        _journal_stage(label,operation,"VALUE",lambda:value.wait_for(timeout=15000))
+        try:
+            _journal_stage(label,operation,"VALUE",lambda:value.wait_for(timeout=15000))
+        except Exception:
+            if label=="A" and operation=="CREATED_READ":
+                _capture_public_a_post_read(page)
+            raise
         if description is not None:
             detail=page.get_by_text('Description : '+description,exact=True)
             _journal_stage(label,operation,"DESCRIPTION_SCROLL",lambda:_scroll_public(page,detail,1))

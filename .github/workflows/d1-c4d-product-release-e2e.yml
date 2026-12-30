@@ -106,7 +106,7 @@ jobs:
           print('C4D_OVERLAY_51_HASHES_PASS')
           PY
           mkdir -p source/backend/core/tests/qualification
-          echo '8a2ff610bd2e07b9fcf2598deff521ceedc1dc789c66d4b40d78267358be19d5  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
+          echo 'fe0db3651ef261e0d1bfd3ba754c04a9f74a0ebc5789a7a85cfbb8df5a0ed600  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
           cp qa/qa_product_release/test_d1_product_release_e2e.py source/backend/core/tests/qualification/
           python -c "import ast,pathlib;ast.parse(pathlib.Path('source/backend/core/tests/qualification/test_d1_product_release_e2e.py').read_text())"
           rm -f "$RUNNER_TEMP/c4d-source.zip"
@@ -214,6 +214,9 @@ jobs:
           python -m pip check
           python -c 'import importlib.metadata; assert importlib.metadata.version("playwright")=="1.65.3"'
           sudo apt-get install -y libnss3-tools
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          command -v tesseract
+          tesseract --list-langs | grep -Fx eng
       - name: Flutter exact dependency lock
         working-directory: source/frontend
         run: |
@@ -273,6 +276,8 @@ jobs:
                   or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(GUEST_SIGNIN|INTENT|FIELDS|FILL|SUBMIT|VAULT)_(BEGIN|PASS)',line)
                   or re.fullmatch(r'D1_RELEASE_UI_(A|B|RETURN_A)_(HOST_UNAVAILABLE_VISIBLE|IDENTITY_REFUSAL_VISIBLE)',line)
                   or re.fullmatch(r'D1_RELEASE_HTTP_(A|B|RETURN_A)_(LOGIN|LOGOUT|ENROLL_BEGIN|ENROLL_FINISH|INITIAL_BEGIN|INITIAL_FINISH|OPEN_BEGIN|OPEN_FINISH)_[1-5][0-9]{2}',line)
+                  or re.fullmatch(r'D1_RELEASE_VISUAL_A_OCR_(BOTTOM|LOOKUP)_(AMOUNT|CONTEXT_DETAIL|MISSING|INVALID|PARTIAL)_[01]',line)
+                  or re.fullmatch(r'D1_RELEASE_VISUAL_A_OCR_(BOTTOM_|LOOKUP_)?UNAVAILABLE',line)
                   or re.fullmatch(r'D1_RELEASE_JOURNAL_(A|B|RETURN_A)_(CREATE|CREATED_READ|ISOLATION_READ|RETURN_READ|LOCK)_(GLUCOSE_(VISIBLE|FOCUS|ENTER)|UNIT|CONTEXT|MEAL_(VISIBLE|FOCUS|ENTER)|SAVE|SAVED|RECEIPT_ID|RECEIPT_VISIBLE|ID_(VISIBLE|FOCUS|ENTER)|SUBMIT|MISSING|VALUE|DESCRIPTION|GLUCOSE_SCROLL|ID_SCROLL|READ_SCROLL|MISSING_SCROLL|VALUE_SCROLL|DESCRIPTION_SCROLL|CONTEXT_SCROLL|CONTEXT_CLOSE|MEAL_HIDDEN|SAVE_SCROLL|RECEIPT_SCROLL|BUTTON_SCROLL|BUTTON)_(BEGIN|(PASS|FAIL)_MS_[0-9]{1,9})',line)
                   or re.fullmatch(r'D1_RELEASE_JOURNAL_(A|B|RETURN_A)_CREATE_(INVALID|DUPLICATE|CONFLICT|VAULT)_VISIBLE',line)):
                   print(line)
