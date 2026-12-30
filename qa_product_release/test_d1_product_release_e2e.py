@@ -21,7 +21,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.wsgi import get_wsgi_application
 from django.db import connection
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 from core.d1_provision_authority import _qualification
 from core.tests import test_d1_account_birth as birth
@@ -241,6 +241,60 @@ def _journal_fill(page,label,operation,step,name,value,*,lookup_direction=None):
     _journal_stage(label,operation,step+"_ENTER",enter)
 
 
+def _assert_public_read_result(page,expected):
+    # A read-only public control must be uniquely established between the
+    # normal lookup button and the normal result Context heading.
+    assert (urlsplit(page.url).scheme,urlsplit(page.url).netloc)==("https",HOST)
+    assert page.get_by_text("Verified local vault",exact=True).is_visible()
+    assert page.locator('input[data-d2-native="email"]').count()==0
+    assert page.locator('input[data-d2-native="password"]').count()==0
+    lookup=page.get_by_text("Look up reading",exact=True)
+    read=page.get_by_role("button",name="Read",exact=True)
+    context=page.get_by_text("Context",exact=True)
+    _scroll_public(page,lookup,-1)
+    viewport=page.viewport_size
+    assert viewport is not None
+    def center(loc):
+        if loc.count()!=1 or not loc.is_visible():
+            return None
+        box=loc.bounding_box(timeout=1500)
+        if box is None:
+            return None
+        x=box["x"]+box["width"]/2
+        y=box["y"]+box["height"]/2
+        return (x,y) if 0<x<viewport["width"] and 0<y<viewport["height"] else None
+    a,b,c=(center(loc) for loc in (lookup,read,context))
+    assert a is not None and b is not None and c is not None
+    assert a[1]<b[1]<c[1]
+    candidates=[]
+    for control in page.get_by_role("textbox").all():
+        pos=center(control)
+        if pos is not None and b[1]<pos[1]<c[1]:
+            candidates.append(control)
+    assert 1<=len(candidates)<=2
+    def accepted(value):
+        return value==expected if isinstance(expected,str) else expected.fullmatch(value) is not None
+    matches=0
+    for control in candidates:
+        # Only individual public accessibility snapshots, never a page or
+        # ancestor snapshot, and no raw snapshot text leaves this function.
+        readonly=(control.get_attribute("aria-readonly",timeout=1500)=="true"
+            or control.get_attribute("readonly",timeout=1500) is not None)
+        snapshot=control.aria_snapshot(timeout=1500).strip()
+        match=re.fullmatch(r'- textbox(?: "([^"\\]*)")?(?: \[[^\]\n]+\])*(?:: ([^\n]+))?',snapshot)
+        assert readonly and match is not None
+        name,value=match.group(1) or "",match.group(2) or ""
+        if len(value)>=2 and value[0]==value[-1]=='"':
+            value=value[1:-1]
+        # Every candidate must be publicly read-only and distinguishable.
+        if (accepted(name) and (not value or accepted(value))) or (not name and accepted(value)):
+            matches+=1
+        else:
+            timestamp=r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?"
+            assert (name or value) and (not name or not value or name==value) and all(re.fullmatch(timestamp,x) is not None for x in (name,value) if x)
+    assert matches==1
+
+
 def _read(page,reading_id,expected,description=None,*,label,operation,lookup_direction=1):
     _journal_fill(page,label,operation,"ID","Reading ID",reading_id,
         lookup_direction=lookup_direction)
@@ -254,7 +308,10 @@ def _read(page,reading_id,expected,description=None,*,label,operation,lookup_dir
     else:
         value=page.get_by_text(expected,exact=True)
         _journal_stage(label,operation,"VALUE_SCROLL",lambda:_scroll_public(page,value,1))
-        _journal_stage(label,operation,"VALUE",lambda:value.wait_for(timeout=15000))
+        try:
+            _journal_stage(label,operation,"VALUE",lambda:value.wait_for(timeout=15000))
+        except PlaywrightTimeoutError:
+            _journal_stage(label,operation,"VALUE_ACCESSIBLE",lambda:_assert_public_read_result(page,expected))
         if description is not None:
             detail=page.get_by_text('Description : '+description,exact=True)
             _journal_stage(label,operation,"DESCRIPTION_SCROLL",lambda:_scroll_public(page,detail,1))
