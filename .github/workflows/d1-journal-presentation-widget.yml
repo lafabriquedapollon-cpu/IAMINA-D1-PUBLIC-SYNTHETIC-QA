@@ -1,4 +1,4 @@
-name: IAMINA Journal measure collection source and unit checks
+name: IAMINA Journal measure presentation source and widget checks
 on:
   push:
     branches: [main]
@@ -120,6 +120,44 @@ jobs:
               if name not in manifest:
                   assert hashlib.sha256((root/name).read_bytes()).hexdigest() == approved.get(name, entry['sha256'])
           print('D1_JOURNAL_MEASURE_SOURCE_8_PASS')
+          view_patch = pathlib.Path('qa/qa_product_release/journal-measure/r5-view-delta.json').read_bytes()
+          assert len(view_patch) == 17538 and hashlib.sha256(view_patch).hexdigest() == '05fefab8ac6c2560ff9c396c6cdab8622ea360e03ee8232906e64c4530768e2c'
+          view_expected = [{"path":"frontend/lib/features/journal/journal_screen.dart","before":{"bytes":28848,"sha":"0d33c021a5ea2ec8580d843d047b8c4d4f3df8ec5d17c576fd20c431b84e4cc9"},"after":{"bytes":29980,"sha":"5ec84ce2397e8116f33541c3cb1520f3bcf004b4ca2fad792a679f483de09e0f"}},{"path":"frontend/lib/features/journal/d1_product_journal_surface.dart","before":{"bytes":11474,"sha":"524db8e720c46ce2777093ff7658646cb659e878862d923e148fbf0334d0c144"},"after":{"bytes":12780,"sha":"333223b8dca696de3a1e58d2c8dcb20a51ed423a8124c50da381cfe0d0326971"}},{"path":"frontend/lib/features/journal/d1_journal_measure_read_port.dart","before":None,"after":{"bytes":1034,"sha":"bbe0b81aa17b3660088b8728bde05992d4ef6d7f8f9af55f9cecd4cdb0727a1b"}},{"path":"frontend/lib/features/journal/d1_journal_measure_screen.dart","before":None,"after":{"bytes":7192,"sha":"bbf549365fa2c2f7ee92173c89430431ed6ac00d1e1be6121ba0b6a838dc29b8"}},{"path":"frontend/test/features/journal/d1_journal_measure_screen_test.dart","before":None,"after":{"bytes":4768,"sha":"96e79eeb43d78b32ee7b8fedeba98a14c7136e751f0bab0622580b48bfc87864"}}]
+          view_manifest = {x['path']: x for x in view_expected}
+          assert len(view_manifest) == 5 and not set(view_manifest) & set(manifest)
+          view_originals = {}
+          view_candidates = {}
+          for name, entry in view_manifest.items():
+              if entry['before'] is None:
+                  assert not (root/name).exists()
+              else:
+                  data = (root/name).read_bytes()
+                  exact(data, entry['before'])
+                  view_originals[name] = data
+                  view_candidates[name] = data.decode('utf-8')
+          view_edits = json.loads(view_patch)
+          assert len(view_edits) == 10 and set(x['path'] for x in view_edits) == set(view_manifest)
+          for item in view_edits:
+              name, anchor, code, position = (item[k] for k in ('path','anchor','code','position'))
+              if position == 'create':
+                  assert view_manifest[name]['before'] is None and name not in view_candidates
+                  assert anchor == 'NEW_FILE'
+                  view_candidates[name] = code
+              else:
+                  assert position in ('before','replace') and name in view_originals
+                  s = view_candidates[name]
+                  assert s.count(anchor) == 1
+                  view_candidates[name] = s.replace(anchor, code+anchor if position == 'before' else code, 1)
+          for name, candidate in view_candidates.items():
+              data = candidate.encode('utf-8')
+              exact(data, view_manifest[name]['after'])
+              put(name, data)
+              exact((root/name).read_bytes(), view_manifest[name]['after'])
+          for name, entry in source['files'].items():
+              if name not in view_manifest:
+                  sha = manifest[name]['after']['sha'] if name in manifest else approved.get(name, entry['sha256'])
+                  assert hashlib.sha256((root/name).read_bytes()).hexdigest() == sha
+          print('D1_JOURNAL_MEASURE_VIEW_SOURCE_5_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -133,19 +171,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed journal measure files
+      - name: Analyze only reviewed journal measure presentation files
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/services/d1_journal_runtime_contract.dart lib/services/d1_journal_wire_v1.dart lib/services/d1_runtime_admission.dart lib/services/d1_product_runtime_backend_web.dart lib/services/d1_prf_possession_web.dart test/services/d1_journal_measure_wire_v1_test.dart
-      - name: Execute only journal measure wire unit tests
-        working-directory: source/frontend
-        run: |
-          set -euo pipefail
-          flutter test --no-pub --reporter expanded test/services/d1_journal_measure_wire_v1_test.dart
-          echo D1_JOURNAL_MEASURE_WIRE_PASS
-      - name: Execute local pure JavaScript measure projection tests
+        run: flutter analyze --no-pub lib/features/journal/journal_screen.dart lib/features/journal/d1_product_journal_surface.dart lib/features/journal/d1_journal_measure_read_port.dart lib/features/journal/d1_journal_measure_screen.dart test/features/journal/d1_journal_measure_screen_test.dart
+      - name: Execute only journal measure presentation widgets
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          node --version
-          node --test tool/d1_journal_measure_projection_v1_test.mjs
-          echo D1_JOURNAL_MEASURE_PROJECTION_PASS
+          flutter test --no-pub --reporter expanded test/features/journal/d1_journal_measure_screen_test.dart
+          echo D1_JOURNAL_MEASURE_VIEW_WIDGET_PASS
