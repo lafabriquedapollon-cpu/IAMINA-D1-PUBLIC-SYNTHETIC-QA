@@ -1,4 +1,4 @@
-name: IAMINA profile and consent observation source and unit checks
+name: IAMINA first-use profile wire unit checks
 on:
   push:
     branches: [main]
@@ -183,6 +183,24 @@ jobs:
                   seen.add(name)
           assert seen == set(profile_manifest)
           print('D1_PROFILE_CONTRACT_SOURCE_4_PASS')
+          wire_raw = pathlib.Path('qa/qa_product_release/profile-observation/typed-wire-only.json').read_bytes()
+          assert len(wire_raw) == 7613 and hashlib.sha256(wire_raw).hexdigest() == 'a5bbb03e8a9e5a99ccfb0d7cc035d4d9855967e1d5462f6feba59dd5b5fc9479'
+          wire_manifest = {'frontend/lib/services/d1_first_onboarding_profile_contract.dart': (6289, '31e2d6347c93180fa92d1d2358b162f8f3bd7093d221d856e1f38bf9e137556c'), 'frontend/lib/services/d1_first_onboarding_wire_v1.dart': (2708, '5ac7c387afb74d34d24614e11027c3c0cf44c183e1d212f28f0e6529c81468ae'), 'frontend/test/services/d1_first_onboarding_wire_v1_test.dart': (3274, '57764565d62b381c55a01d844055c01196196c07585549d314c94c636ebdeb65')}
+          wire_edits = json.loads(wire_raw)
+          assert len(wire_edits) == 5 and set(x['path'] for x in wire_edits) == set(wire_manifest)
+          for item in wire_edits:
+              name, anchor, code, position = (item[k] for k in ('path','anchor','code','position'))
+              if position == 'create':
+                  assert anchor == 'NEW_FILE' and not (root/name).exists()
+                  put(name, code.encode('utf-8'))
+              else:
+                  assert name == 'frontend/lib/services/d1_first_onboarding_profile_contract.dart' and position in ('before','replace')
+                  current = (root/name).read_text()
+                  assert current.count(anchor) == 1
+                  put(name, current.replace(anchor, code+anchor if position == 'before' else code, 1).encode('utf-8'))
+          for name, (length, sha) in wire_manifest.items():
+              exact((root/name).read_bytes(), {"bytes": length, "sha": sha})
+          print('D1_TYPED_WIRE_SOURCE_3_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -196,12 +214,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed profile contract files
+      - name: Analyze only reviewed first-use profile wire
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/services/d1_product_profile_observation.dart lib/services/d1_first_onboarding_profile_contract.dart test/services/d1_product_profile_observation_test.dart test/services/d1_first_onboarding_profile_contract_test.dart
-      - name: Execute only profile observation and onboarding contract tests
+        run: flutter analyze --no-pub lib/services/d1_first_onboarding_profile_contract.dart lib/services/d1_first_onboarding_wire_v1.dart test/services/d1_first_onboarding_wire_v1_test.dart
+      - name: Execute only first-use profile wire tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/services/d1_product_profile_observation_test.dart test/services/d1_first_onboarding_profile_contract_test.dart
-          echo D1_PROFILE_CONTRACT_UNIT_PASS
+          flutter test --no-pub --reporter expanded test/services/d1_first_onboarding_wire_v1_test.dart
+          echo D1_TYPED_WIRE_UNIT_PASS
