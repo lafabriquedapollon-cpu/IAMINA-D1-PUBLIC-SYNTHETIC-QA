@@ -227,6 +227,18 @@ jobs:
               for path, length, sha in outputs:
                   exact((root/path).read_bytes(), {"bytes":length,"sha":sha})
           print('D1_ONBOARDING_UI_R2_SOURCE_2_PASS')
+          lint_raw = pathlib.Path('qa/qa_product_release/profile-observation/ui-r2b-lint.json').read_bytes()
+          exact(lint_raw, {"bytes":726,"sha":"e97ce0159b34b53b691967b45daf237ddc8b4d5932bd8026ed3301cec66aaac0"})
+          exact((root/ui_screen).read_bytes(), {"bytes":41104,"sha":"f95dc3c965e06e64f9f0f662324b8124734a5a3b42e8571a1b97164d3ebab3a2"})
+          lint_edits = json.loads(lint_raw)
+          assert len(lint_edits) == 3
+          text = (root/ui_screen).read_bytes().decode('utf-8')
+          for item in lint_edits:
+              assert item['path'] == ui_screen and item['position'] == 'replace' and text.count(item['anchor']) == 1
+              text = text.replace(item['anchor'],item['code'],1)
+          put(ui_screen,text.encode('utf-8'))
+          exact((root/ui_screen).read_bytes(), {"bytes":41146,"sha":"5249ba3c8a724d364b2197585d225a660b99cd5904c3e4d622d1a1f034eb252d"})
+          print('D1_ONBOARDING_UI_R2B_LINT_SOURCE_PASS')
           r_raw = pathlib.Path('qa/qa_product_release/profile-observation/routing-pure-dart.json').read_bytes()
           exact(r_raw, {"bytes":7183,"sha":"158c94826966efb6c80760fb9c899ee0ece08a70703b072defc60858a60ee831"})
           r_files = {'frontend/lib/services/d1_first_use_routing_observation.dart':(4140,'54b04ea8e242c763ab9da7d446a8c73c8d5f8489964d1e6f88d44b0db1f3176e'),'frontend/test/services/d1_first_use_routing_observation_test.dart':(2621,'f0b413bc3e21dddb9b57683f53023a20c81b3fcfdae0f60c05c74df39db0a84c')}
