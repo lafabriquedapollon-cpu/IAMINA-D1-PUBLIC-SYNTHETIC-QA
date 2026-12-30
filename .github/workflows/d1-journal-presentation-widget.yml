@@ -1,4 +1,4 @@
-name: IAMINA onboarding six unqualified form interactions
+name: IAMINA actual host first-use gate source and widgets
 on:
   push:
     branches: [main]
@@ -266,6 +266,48 @@ jobs:
               put(path,data)
               exact((root/path).read_bytes(), {"bytes":length,"sha":sha})
           print('D1_ROUTING_DART_SOURCE_2_PASS')
+          rt = 'frontend/lib/services/d1_runtime_admission.dart'
+          prf = 'frontend/lib/services/d1_prf_possession_web.dart'
+          back = 'frontend/lib/services/d1_product_runtime_backend_web.dart'
+          host = 'frontend/lib/services/d1_product_release_host_web.dart'
+          gate = 'frontend/lib/features/auth/d1_product_first_use_gate.dart'
+          gate_test = 'frontend/test/features/auth/d1_product_first_use_gate_test.dart'
+          def materialize_stage(filename,length,sha,count,pre,post):
+              raw = pathlib.Path('qa/qa_product_release/profile-observation',filename).read_bytes()
+              exact(raw, {"bytes":length,"sha":sha})
+              for name, meta in pre.items():
+                  if meta is None:
+                      assert not (root/name).exists()
+                  else:
+                      exact((root/name).read_bytes(), {"bytes":meta[0],"sha":meta[1]})
+              edits = json.loads(raw)
+              assert len(edits)==count and set(x['path'] for x in edits)==set(post)==set(pre)
+              for item in edits:
+                  path,anchor,code,position=(item[k] for k in ('path','anchor','code','position'))
+                  if position=='create':
+                      assert pre[path] is None and anchor=='NEW_FILE' and not (root/path).exists()
+                      put(path,code.encode('utf-8'))
+                  else:
+                      assert position in ('before','after','replace') and (root/path).is_file()
+                      s=(root/path).read_bytes().decode('utf-8')
+                      assert s.count(anchor)==1
+                      put(path,s.replace(anchor,code+anchor if position=='before' else anchor+code if position=='after' else code,1).encode('utf-8'))
+              for name,meta in post.items():
+                  exact((root/name).read_bytes(), {"bytes":meta[0],"sha":meta[1]})
+          typed_pre={rt:(15650,'6f740394b1a38afb156c2531d8e2b30dc252d9c8f8b9bdcb111497377b8f4534'),prf:(8504,'17eabb2997dc10b7f97e1bac0996f1a45b58b47be3b787cd5a60832d74006f30'),back:(3337,'f3789e6bee7bb9763e19cd87384ef138eb23450b61da954f20a5bd52d102511f')}
+          typed_post={rt:(16763,'1a15a4ae3d5b2669859b8f01ed8c92af38ae5c5a1b3a20757f33b16008b70efc'),prf:(8800,'721e68cdd5380e70a85355e959cced43351b753347a4bdcbd1121aad6c1de452'),back:(3906,'2680e40425353fc435eece3022ab3fbce44b3a2c871fef908f30455cec5a0f61')}
+          materialize_stage('typed-runtime-dart.json',3602,'5bc39c631e912282903afb26a32329b734d10b2910dde3b2c54dfbfa8b0e7863',10,typed_pre,typed_post)
+          read_post={rt:(17460,'f20023893f7e3269405c7355e40a4d5ae7de93a579999f7214fbaaca227ef603'),prf:(9065,'0f67090094963110e124a500affc6ab58052c1ae2e0227a7f9a3a47805978df4'),back:(4190,'4bfc3b7620d31613d4599ca71c20c635ef6d19d1272755e4ce2091fc369ec1bd')}
+          materialize_stage('read-runtime-dart.json',2659,'2b5d8179c48d5750c1b1dcfab6c8ba07cde8f8c771c7019505723cfc523ce9a3',8,typed_post,read_post)
+          host_pre={host:(11137,'dc03e16fd432298032cd303c5be6903c1e3bdd03e60ac73e987cf2748874317b'),gate:None,gate_test:None}
+          host_post={host:(12922,'1a8fcbdd274009e093875d6dc0def0a89c824a1ce7f20abac2e4a3564fc53ae9'),gate:(9400,'03b9d136e3e8b939745f9ebce7bf0f9d9eca3c87bb33378f216c066f9b75e59b'),gate_test:(8734,'88a13c205b92467596695e824d9aa36174a699d5191cdd8edb588a55654a85d5')}
+          materialize_stage('host-r1.json',22021,'7291d87100415ea9415be0e6f8c0434e33acb3468167aead94f7803e3b2420ad',7,host_pre,host_post)
+          host_r2_pre={k:host_post[k] for k in (gate,gate_test)}
+          host_r2_post={gate:(9439,'154c66707d2d847d8a21a8e0258b724381e1bbfc01305343e8eb30ddadd9d8d4'),gate_test:(8741,'a26d85f352c158bcfd5530d29817531e8037802a0e406e2f004dc07fa72a5cac')}
+          materialize_stage('host-r2.json',789,'2a32634966c33c590183307e6e26d328c01478fb32c25f7b027db3c2cb759455',2,host_r2_pre,host_r2_post)
+          materialize_stage('host-r3-test.json',1214,'6dec7282e0118e99df7ae8df6aa23a384f14c641095b72c29945a9223894a7fc',1,{gate_test:host_r2_post[gate_test]},{gate_test:(9156,'f2fd9d66fc559303affe2a2b1a541752df558770d713d6db9d6c63c697404b10')})
+          exact((root/host).read_bytes(), {"bytes":12922,"sha":"1a8fcbdd274009e093875d6dc0def0a89c824a1ce7f20abac2e4a3564fc53ae9"})
+          print('D1_FIRST_USE_HOST_SOURCE_6_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -279,12 +321,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only changed reviewed onboarding test fixture
+      - name: Analyze only reviewed host gate and Dart transport
         working-directory: source/frontend
-        run: flutter analyze --no-pub test/features/auth/d1_first_onboarding_form_test.dart
-      - name: Execute only six previously unqualified form interactions
+        run: flutter analyze --no-pub lib/services/d1_runtime_admission.dart lib/services/d1_prf_possession_web.dart lib/services/d1_product_runtime_backend_web.dart lib/services/d1_product_release_host_web.dart lib/features/auth/d1_product_first_use_gate.dart test/features/auth/d1_product_first_use_gate_test.dart
+      - name: Execute only six new first-use gate widget tests
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded --name '^(selected optional declaration reaches typed input without defaults|replacement retires populated form before submission|replacement during submission suppresses queued and late results|unmount during submission suppresses late failure|confirmed form produces one typed input and stable operation ID|unconfirmed submission stays closed and never reissues)$' test/features/auth/d1_first_onboarding_form_test.dart
-          echo D1_ONBOARDING_SIX_UNQUALIFIED_PASS
+          flutter test --no-pub --reporter expanded test/features/auth/d1_product_first_use_gate_test.dart
+          echo D1_FIRST_USE_HOST_WIDGET_PASS
