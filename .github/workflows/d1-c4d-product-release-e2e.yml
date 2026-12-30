@@ -85,7 +85,7 @@ jobs:
           test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
           test ! -e source/.env && test ! -e source/backend/.env
           base64 -d qa/qa_product_release/c4d-source.zip.b64 > "$RUNNER_TEMP/c4d-source.zip"
-          echo "cb11d284ced774bbac47420703437c60e25414880d9ffdbd0be286444a76c05d  $RUNNER_TEMP/c4d-source.zip" | sha256sum -c -
+          echo "3423680a90a239dad3235935d406f43fe742f6cda790ea51e7b06cbe10a74152  $RUNNER_TEMP/c4d-source.zip" | sha256sum -c -
           python - <<'PY'
           import zipfile, os, hashlib, pathlib, json
           z=zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'c4d-source.zip')
@@ -106,7 +106,7 @@ jobs:
           print('C4D_OVERLAY_51_HASHES_PASS')
           PY
           mkdir -p source/backend/core/tests/qualification
-          echo '7fb62b1a800b21254ea4183bdc55349affc6c3c8b362b768be8fb3bb7b508654  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
+          echo '8a2ff610bd2e07b9fcf2598deff521ceedc1dc789c66d4b40d78267358be19d5  qa/qa_product_release/test_d1_product_release_e2e.py' | sha256sum -c -
           cp qa/qa_product_release/test_d1_product_release_e2e.py source/backend/core/tests/qualification/
           python -c "import ast,pathlib;ast.parse(pathlib.Path('source/backend/core/tests/qualification/test_d1_product_release_e2e.py').read_text())"
           rm -f "$RUNNER_TEMP/c4d-source.zip"

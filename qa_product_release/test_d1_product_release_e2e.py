@@ -280,9 +280,12 @@ def _create(page,value,unit,expected,description=None,*,label):
     save=page.get_by_role("button",name="Save reading",exact=True)
     _journal_stage(label,operation,"SAVE_SCROLL",lambda:_scroll_public(page,save,1))
     _journal_stage(label,operation,"SAVE",save.click)
+    # Use the same normal Text confirmation that passed R2-R5.
+    # Exact matching is applied to the entire public message below.
+    confirmation=page.get_by_text("Reading saved locally.",exact=False)
     try:
         _journal_stage(label,operation,"SAVED",
-            lambda:page.get_by_text("Reading saved locally.",exact=True).wait_for(timeout=30000))
+            lambda:confirmation.wait_for(timeout=30000))
     except Exception:
         for msg,code in (("Check the entered information.","INVALID"),
                 ("Already present; no new write.","DUPLICATE"),
@@ -291,20 +294,14 @@ def _create(page,value,unit,expected,description=None,*,label):
             if page.get_by_text(msg,exact=True).is_visible():
                 print(f"D1_RELEASE_JOURNAL_{label}_{operation}_{code}_VISIBLE",flush=True)
         raise
-    # The normal product UI openly renders the successful receipt only for
-    # the active admitted session. Read only that public accessible label.
-    receipt_pattern=re.compile(r"^Reading receipt: ("+UUID.pattern[1:-1]+r")$")
-    receipt=page.get_by_text(receipt_pattern,exact=True)
-    _journal_stage(label,operation,"RECEIPT_SCROLL",lambda:_scroll_public(page,receipt,1))
-    _journal_stage(label,operation,"RECEIPT_VISIBLE",
-        lambda:receipt.wait_for(timeout=15000))
+    receipt_pattern=re.compile(r"^Reading saved locally\. Reading receipt: ("+UUID.pattern[1:-1]+r")$")
     def visible_receipt():
-        assert receipt.count()==1 and receipt.is_visible()
-        # Flutter Web's public semantics label may be text or aria-label.
-        # Both are the same visible, accessible product receipt.
-        label_text=receipt.inner_text().strip()
+        assert confirmation.count()==1 and confirmation.is_visible()
+        # The same proof-bearing visible Text, not a separate widget.
+        # Read its normal public accessible text, never a hidden value.
+        label_text=confirmation.inner_text().strip()
         if not label_text:
-            label_text=(receipt.get_attribute("aria-label") or "").strip()
+            label_text=(confirmation.get_attribute("aria-label") or "").strip()
         match=receipt_pattern.fullmatch(label_text)
         assert match is not None
         return match.group(1)
