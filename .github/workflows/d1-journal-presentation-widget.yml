@@ -1,4 +1,4 @@
-name: IAMINA Dashboard 2b real premium UI fixtures
+name: IAMINA Dashboard 2c same-session host and Journal gate
 on:
   push:
     branches: [main]
@@ -320,6 +320,10 @@ jobs:
           exact((root/'frontend/lib/core/localization/dashboard_trend_localized_copy.dart').read_bytes(), {"bytes":5769,"sha":"751a8f3f38d3943639f156524efe539e916df35b3da90c7ce3bd23ec31d22867"})
           materialize_stage('dashboard-2b-r2.json',975,'7d42bfd94b3c0a1a1b5cb6ebbdd77f3e6bc7e8fbfff6239ce6928811b29c46f4',4,{premium:(47754,'4fbe8ef9ad000945ece5371e94d6ef42a3d457ebc465eed0286bbc0f8a9f06b8'),trend:(12033,'40ac4430e9284a15f8f5d5f4953f754bb6e27f411ebbc819c90669eb666af5d8'),premium_test:(9592,'087242598f338bc1e89c4f1e8170845b0fdf30daf8752e8e8992fb8de56aa26c')},{premium:(47765,'3d41ed7db79d27c0c84ec70649588bcb3aa80e638d9f42003dd5d4998aaee1ac'),trend:(12119,'ac97f08d69d20c3c90b780a8a4008c0f94a588ea4d5d99992598d930e143bb1b'),premium_test:(9670,'2a22c155d919762f29647f98851fc8c8e2c817664344cdbe9eef21e6310c9cd9')})
           print('D1_DASHBOARD_2B_R2_SOURCE_3_PASS')
+          journal_surface='frontend/lib/features/journal/d1_product_journal_surface.dart'
+          dash_host_test='frontend/test/features/auth/d1_dashboard_journal_host_gate_test.dart'
+          materialize_stage('dashboard-2c.json',17923,'b5dd2c735eb2e4c2a8bbdb236ba014d2aeb0b48c578c7433d63f7faf08f2c772',21,{gate:(9439,'154c66707d2d847d8a21a8e0258b724381e1bbfc01305343e8eb30ddadd9d8d4'),host:(12922,'1a8fcbdd274009e093875d6dc0def0a89c824a1ce7f20abac2e4a3564fc53ae9'),journal_surface:(12780,'333223b8dca696de3a1e58d2c8dcb20a51ed423a8124c50da381cfe0d0326971'),dash_host_test:None},{gate:(12001,'925d313f793cf08486161af5ba9d8b34a1bcca031596e77696b7fba4eb409dd8'),host:(13867,'3192e9b72f3dc842c2bd0492c526619b8ab9d11aa2f48d63970460b0f96f63c5'),journal_surface:(13352,'cb6e9a40f3e925acfef1d3378ed2a0b5c3d986849e46e2ec30a389d3fbf64471'),dash_host_test:(9061,'0e7bcc97dd0a2049ed26cbfefb4af63bc3c4e85b1ba8e0f451c4f4f58fc50b9f')})
+          print('D1_DASHBOARD_2C_SOURCE_4_PASS')
           PY
       - name: Install exact Flutter SDK on standard GitHub runner
         run: |
@@ -333,12 +337,12 @@ jobs:
       - name: Resolve locked package dependencies
         working-directory: source/frontend
         run: flutter pub get --enforce-lockfile
-      - name: Analyze only reviewed real Dashboard presentation files
+      - name: Analyze only reviewed same-session host and Journal changes
         working-directory: source/frontend
-        run: flutter analyze --no-pub lib/features/dashboard/dashboard_premium_screen.dart lib/features/dashboard/d1_dashboard_trend_view.dart test/features/dashboard/d1_dashboard_premium_mode_test.dart
-      - name: Execute only nine new Dashboard premium widgets
+        run: flutter analyze --no-pub lib/features/auth/d1_product_first_use_gate.dart lib/services/d1_product_release_host_web.dart lib/features/journal/d1_product_journal_surface.dart test/features/auth/d1_dashboard_journal_host_gate_test.dart
+      - name: Execute only six new Dashboard Journal host widgets
         working-directory: source/frontend
         run: |
           set -euo pipefail
-          flutter test --no-pub --reporter expanded test/features/dashboard/d1_dashboard_premium_mode_test.dart
-          echo D1_DASHBOARD_2B_WIDGET_PASS
+          flutter test --no-pub --reporter expanded test/features/auth/d1_dashboard_journal_host_gate_test.dart
+          echo D1_DASHBOARD_2C_HOST_WIDGET_PASS
