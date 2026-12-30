@@ -1,0 +1,93 @@
+name: IAMINA Journal presentation source and widget checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/d1-journal-presentation-widget.yml'
+permissions:
+  contents: read
+concurrency:
+  group: iamina-journal-presentation-widget
+  cancel-in-progress: false
+jobs:
+  journal-widget:
+    if: github.repository == 'lafabriquedapollon-cpu/IAMINA-D1-PUBLIC-SYNTHETIC-QA' && github.repository_id == '1514936152' && github.repository_owner_id == '262976758' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lafabriquedapollon-cpu/IAMINA_MVP
+          ref: f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          path: source
+          persist-credentials: false
+      - name: Verify product source and reviewed journal presentation delta
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd
+          python3 - <<'PY'
+          import base64, hashlib, io, json, pathlib, zipfile
+          root = pathlib.Path('source').resolve()
+          def archive(path, sha):
+              raw = base64.b64decode(pathlib.Path(path).read_text())
+              assert hashlib.sha256(raw).hexdigest() == sha
+              return zipfile.ZipFile(io.BytesIO(raw))
+          def put(name, data):
+              p = pathlib.PurePosixPath(name)
+              assert not p.is_absolute() and '..' not in p.parts and p.parts[0] in ('frontend', 'backend')
+              assert not any(part.startswith('.') for part in p.parts)
+              dst = (root/name).resolve()
+              assert dst.is_relative_to(root)
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_bytes(data)
+          r6 = archive('qa/qa_product_release/c4d-source.zip.b64', '3423680a90a239dad3235935d406f43fe742f6cda790ea51e7b06cbe10a74152')
+          source = json.loads(r6.read('manifest.json'))
+          assert source['base'] == 'f1cb1b6ca5dbd2d2a3270a4e3f49b62ad27c4fdd'
+          assert len(source['files']) == 51 and set(r6.namelist()) == set(source['files']) | {'manifest.json'}
+          for name, entry in source['files'].items():
+              data = r6.read(name)
+              assert len(data) == entry['bytes'] and hashlib.sha256(data).hexdigest() == entry['sha256']
+              put(name, data)
+          delta = archive('qa/qa_product_release/journal-ui-check.zip.b64', '0b0c61e8b419da08c363976ebca0e72f98ea66235df44aa2e354a7d65212e799')
+          approved = {
+            'frontend/lib/features/journal/journal_screen.dart': '0d33c021a5ea2ec8580d843d047b8c4d4f3df8ec5d17c576fd20c431b84e4cc9',
+            'frontend/test/features/journal/journal_read_port_widget_test.dart': 'f6f948eacd31432b71f21c6175867979c134ff07daf1f99b101e80607fe6b6b9',
+          }
+          assert set(delta.namelist()) == set(approved) | {'manifest.json'}
+          for name, sha in approved.items():
+              data = delta.read(name)
+              assert hashlib.sha256(data).hexdigest() == sha
+              put(name, data)
+          for name, entry in source['files'].items():
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest() == approved.get(name, entry['sha256'])
+          assert hashlib.sha256((root/'frontend/pubspec.lock').read_bytes()).hexdigest() == '90df3243c3c610ebd9c73202b55d45f2045a218a24964d97dcb8466b5dcdf8e6'
+          assert hashlib.sha256((root/'frontend/test/journal_external_data_shortcuts_test.dart').read_bytes()).hexdigest() == 'b7267bc20c83aead5093e33127d053092693ec1cd224ae2a8c452b523dec9b46'
+          print('D1_JOURNAL_PRESENTATION_SOURCE_51_PASS')
+          PY
+      - name: Install exact Flutter SDK on standard GitHub runner
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          test "$(git -C "$RUNNER_TEMP/flutter-sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version --machine > "$RUNNER_TEMP/sdk-version.json"
+          python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert x["frameworkVersion"]=="3.41.7" and x["frameworkRevision"]=="cc0734ac716fbb8b90f3f9db8020958b1553afa7" and x["dartSdkVersion"]=="3.11.5"' "$RUNNER_TEMP/sdk-version.json"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Resolve locked package dependencies
+        working-directory: source/frontend
+        run: flutter pub get --enforce-lockfile
+      - name: Analyze only journal presentation files
+        working-directory: source/frontend
+        run: flutter analyze --no-pub lib/features/journal/journal_screen.dart test/features/journal/journal_read_port_widget_test.dart test/journal_external_data_shortcuts_test.dart
+      - name: Execute new journal presentation widget and existing no-port regressions
+        working-directory: source/frontend
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --reporter expanded test/features/journal/journal_read_port_widget_test.dart test/journal_external_data_shortcuts_test.dart
+          echo D1_JOURNAL_PRESENTATION_WIDGET_PASS
